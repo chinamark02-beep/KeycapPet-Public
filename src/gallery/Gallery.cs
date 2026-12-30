@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("KeycapPet 素材库")]
-[assembly: AssemblyVersion("1.16.1.0")]
+[assembly: AssemblyVersion("1.16.2.0")]
 
 namespace Nut65Desk
 {
@@ -58,14 +58,21 @@ namespace Nut65Desk
         private readonly Button import,connect,sync,primary,secondary,remove,star,reset,sort,cancel;
         private readonly HashSet<string> favorites=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<Card> all=new List<Card>();
-        private Listing[] remote=new Listing[0];
+        private Listing[] shared=new Listing[0], personal=new Listing[0];
+        private bool usingPrivate;
+        private Listing[] remote {
+            get { return usingPrivate ? personal : shared; }
+            set { if (usingPrivate) personal=value; else shared=value; }
+        }
+        private string SourceName { get { return usingPrivate ? "私库" : "公共素材"; } }
         private int active;
         private string board="",view="left";
         private int ordering;
         private static readonly string[] sorts={"推荐","按型号","按键数"};
         private static readonly string[] showcase={"mint68"};
         private readonly bool[] flags=new bool[3];
-        private static readonly string[] pages={"全部素材","已安装","我的收藏","GitHub 私库"};
+        private const int PublicPage=3, PrivatePage=4;
+        private static readonly string[] pages={"全部素材","已安装","我的收藏","公共素材","我的私库"};
         private static readonly string[] views={"left","typing","top","front","rear","2d"};
         private static readonly string[] labels={"左前斜","打字","俯视","前斜","后斜","2D"};
         private int D(double x) { return (int)Math.Round(x*scale); }
@@ -78,6 +85,7 @@ namespace Nut65Desk
             Directory.CreateDirectory(data);
             store=new PackageStore(builtin,user);
             github=new GitHubSource(data);
+            usingPrivate=github.Connected;
             if (File.Exists(likes)) foreach (var s in File.ReadAllLines(likes)) favorites.Add(s);
             AutoScaleMode=AutoScaleMode.None;
             using(var g=CreateGraphics()) scale=g.DpiX/96f;
@@ -91,7 +99,7 @@ namespace Nut65Desk
             brand.ForeColor=PaintKit.Mint;
             note.ForeColor=counts.ForeColor=modelTitle.ForeColor=sourceInfo.ForeColor=caption.ForeColor=specs.ForeColor=PaintKit.Dim;
             import=PaintKit.Button("导入 ZIP",delegate { Import(); });
-            connect=PaintKit.Button("连接 GitHub",delegate { Connection(); });
+            connect=PaintKit.Button("连接我的私库",delegate { Connection(); });
             sync=PaintKit.Button("刷新",delegate { Reload(); });
             cancel=PaintKit.Button("取消",delegate { if (operation!=null) operation.Cancel(); });
             reset=PaintKit.Button("重置",delegate { ResetFilters(); });
@@ -114,7 +122,7 @@ namespace Nut65Desk
             for (int i=0;i<pages.Length;i++)
             {
                 int j=i;
-                var b=PaintKit.Button(pages[i],delegate {active=j;board="";Filter(true);if (active==3 && remote.Length==0) Reload();});
+                var b=PaintKit.Button(pages[i],delegate { SelectPage(j); });
                 tabs.Add(b);rail.Controls.Add(b);
             }
             foreach (string tag in new[]{"2D","猫爪","RGB"})
@@ -139,14 +147,15 @@ namespace Nut65Desk
                 GalleryLink.Mark(Handle,true,true);
                 SendMessage(search.Handle,0x1501,IntPtr.Zero,"搜索键盘、配色或键帽…");
                 Scan(null);
-                Status("点选搭配可预览，点击大图可放大。按 Ctrl + F 搜索。");
+                Status("选择「公共素材」可免登录下载。按 Ctrl + F 搜索。");
+                if (!usingPrivate && all.Any(c=>c.BuiltIn && c.Id=="mint68")) RefreshPublic();
             };
             Activated+=delegate { if (all.Count>0 && !Busy) { ReadCurrent(); grid.Invalidate(); UpdateActions(); } };
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if (Busy && e.CloseReason==CloseReason.UserClosing)
                 { e.Cancel=true; closeWhenReady=true; operation.Cancel(); Status("正在安全结束操作…"); }
             };
-            FormClosed+=delegate {GalleryLink.Mark(Handle,true,false); ClearImages();};
+            FormClosed+=delegate {StopPublicRefresh();GalleryLink.Mark(Handle,true,false); ClearImages();};
             Arrange();
         }
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr w,string text);
@@ -159,8 +168,8 @@ namespace Nut65Desk
             rail.SetBounds(0,0,a,h);detail.SetBounds(w-b,0,b,h);
             brand.SetBounds(D(18),D(14),a-D(25),D(42));
             for(int i=0;i<tabs.Count;i++) tabs[i].SetBounds(D(10),D(72+40*i),a-D(20),D(35));
-            modelTitle.SetBounds(D(17),D(241),a-D(24),D(24));
-            models.SetBounds(D(10),D(272),a-D(14),Math.Max(1,h-D(378)));
+            modelTitle.SetBounds(D(17),D(281),a-D(24),D(24));
+            models.SetBounds(D(10),D(312),a-D(14),Math.Max(1,h-D(418)));
             sourceInfo.SetBounds(D(13),h-D(95),a-D(26),D(42));
             connect.SetBounds(D(10),h-D(49),a-D(20),D(36));
             heading.SetBounds(x,D(12),m-D(190),D(40));
@@ -254,7 +263,8 @@ namespace Nut65Desk
             for(int i=0;i<tabs.Count;i++)
             {
                 PaintKit.On(tabs[i],i==active);
-                tabs[i].Text=pages[i]+"   "+all.Count(p=>InTab(p,i));
+                int n=i==PublicPage ? shared.Length : i==PrivatePage ? personal.Length : all.Count(p=>InTab(p,i));
+                tabs[i].Text=pages[i]+(i>=PublicPage && n==0 ? "" : "   "+n);
             }
             foreach(Button b in models.Controls) { PaintKit.On(b,b.Text==board); if (b.Text!=board) b.BackColor=PaintKit.Rail; }
             for(int i=0;i<flags.Length;i++) PaintKit.On(filters[i],flags[i]);
@@ -290,8 +300,8 @@ namespace Nut65Desk
             specs.Text=p.Keys+" 键    "+(p.Flat?"2D    ":"")+(p.Views.Length>0?"3D · "+p.Views.Length+" 个视角":"")+
                 "\n\n猫爪    "+(p.Paws.Length>0?String.Join(" · ",p.Paws.Select(Angle)):"无")+
                 "\n灯光    "+(light==""?"无":light)+"\n按压    "+effects+"\n\n"+
-                (p.Remote==null?p.Info+"素材":p.Local==null?"私库  v"+p.Remote.version+"  ·  安装后可切换视角":
-                 p.Managed?(p.Update?"私库有不同版本  v"+p.Remote.version:"与私库版本一致"):p.Info+"优先，保留同编号素材");
+                (p.Remote==null?p.Info+"素材":p.Local==null?SourceName+"  v"+p.Remote.version+"  ·  安装后可切换视角":
+                 p.Managed?(p.Update?SourceName+"有不同版本  v"+p.Remote.version:"与"+SourceName+"版本一致"):p.Info+"优先，保留同编号素材");
             LoadHero(p,view);
         }
     }

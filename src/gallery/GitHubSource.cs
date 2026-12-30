@@ -18,6 +18,8 @@ namespace Nut65Desk
     internal sealed class GitHubSource
     {
         const string DefaultTag = "keycappet";
+        internal const string PublicRepository = "chinamark02-beep/KeycapPet-Assets";
+        internal const string PublicRoot = "https://github.com/" + PublicRepository + "/releases/download/" + DefaultTag + "/";
         const int CatalogLimit = 12 * 1024 * 1024, PackageLimit = 256 * 1024 * 1024;
         const string Login = "https://github.com/login/";
         static readonly HttpClient SharedClient = new HttpClient(new HttpClientHandler {
@@ -73,6 +75,7 @@ namespace Nut65Desk
         internal string ClientId { get { var s = current; return s == null ? "" : s.Client; } }
         internal string Tag { get { var s = current; return s == null ? DefaultTag : s.Tag; } }
         internal bool Connected { get { var s = current; return s != null && s.Valid; } }
+        internal bool HasSavedCredential { get { return File.Exists(credentialPath); } }
 
         internal GitHubSource(string dataRoot) : this(dataRoot, SharedClient) { }
 
@@ -89,6 +92,8 @@ namespace Nut65Desk
                 {
                     var saved = Parse<Session>(plain);
                     Validate(saved, true);
+                    // The former private feed is now public. Never send an old token to it.
+                    if (IsPublicFeed(saved.Repo)) return;
                     current = saved;
                 }
                 finally { Array.Clear(plain, 0, plain.Length); }
@@ -98,6 +103,11 @@ namespace Nut65Desk
             catch (InvalidDataException) { }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        static bool IsPublicFeed(string repo)
+        {
+            return String.Equals(repo, PublicRepository, StringComparison.OrdinalIgnoreCase);
         }
 
         static void Validate(Session s, bool authorized)
@@ -152,6 +162,8 @@ namespace Nut65Desk
             };
             if (s.Token.Length > 0) s.Client = "";
             Validate(s, false);
+            if (IsPublicFeed(s.Repo))
+                throw new InvalidDataException("该仓库已内置，请直接选择「公共素材」，无需授权。");
             if (s.Client.Length > 0)
             {
                 Authorize(s, showUserCode, ct);
@@ -201,6 +213,26 @@ namespace Nut65Desk
             if (!repo.@private || (repo.visibility != null && repo.visibility != "private") ||
                 !String.Equals(repo.full_name, s.Repo, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("仅支持指定的 GitHub 私有仓库，请检查仓库名和可见性。");
+        }
+
+        // The built-in feed always uses anonymous requests, even with a saved private session.
+        internal byte[] ReadPublicCatalog(CancellationToken ct)
+        {
+            using (var bytes = new MemoryStream())
+            {
+                Transfer(PublicRoot + "catalog.json", null, null, bytes, CatalogLimit, true, null, ct, false);
+                return bytes.ToArray();
+            }
+        }
+
+        internal void DownloadPublic(string id, long size, string dest, Action<int> progress, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Regex.IsMatch(id ?? "", @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z") || size < 1 || size > PackageLimit)
+                throw new InvalidDataException("公共素材编号或文件大小异常。");
+            var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try { using (output) Transfer(PublicRoot + id + ".zip", null, null, output, size, true, progress, ct); }
+            catch { File.Delete(dest); throw; }
         }
 
         internal byte[] ReadCatalog(CancellationToken ct)
@@ -310,11 +342,11 @@ namespace Nut65Desk
         }
 
         void Transfer(string url, Session s, Dictionary<string, string> form, Stream output, long limit,
-                      bool asset, Action<int> progress, CancellationToken ct)
+                      bool asset, Action<int> progress, CancellationToken ct, bool exactSize = true)
         {
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                timeout.CancelAfter(TimeSpan.FromMinutes(asset ? 10 : 1));
+                timeout.CancelAfter(TimeSpan.FromMinutes(asset && exactSize ? 10 : 1));
                 var cancel = timeout.Token;
                 try
                 {
@@ -342,6 +374,8 @@ namespace Nut65Desk
                                     throw new InvalidDataException("已拒绝不受信任的 GitHub 附件跳转。");
                                 continue; // Fresh request, no credentials or cookies on the signed download URL.
                             }
+                            if (asset && s == null && (status == 401 || status == 403 || status == 404))
+                                throw new InvalidDataException("暂时无法读取公共素材，请稍后刷新。");
                             if (status == 401)
                             {
                                 if (s != null && s == current && hop == 0)
@@ -355,7 +389,7 @@ namespace Nut65Desk
                                 throw new InvalidDataException("无法访问 GitHub，请检查私有仓库、Release 标签和 Contents 读取权限。");
                             if (status != 200 && !(form != null && status == 400))
                                 throw new InvalidDataException("GitHub 请求失败，HTTP " + status + "。");
-                            CopyBody(response, output, limit, asset, progress, cancel);
+                            CopyBody(response, output, limit, asset && exactSize, progress, cancel);
                             return;
                         }
                     }

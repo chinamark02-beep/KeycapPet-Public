@@ -17,6 +17,7 @@ namespace Nut65Desk
         private bool rendering, closeWhenReady;
         private int revision;
         private CancellationTokenSource operation;
+        private CancellationTokenSource publicRefresh;
         private bool Busy { get {return operation!=null;} }
 
         private void ClearImages()
@@ -118,12 +119,13 @@ namespace Nut65Desk
             remove.Visible=p!=null && p.Managed;
             remove.Enabled=!Busy && p!=null && p.Id!=grid.Applied;
             remove.Text=remove.Enabled?"移除":"使用中";
-            primary.Enabled=secondary.Enabled=import.Enabled=sync.Enabled=connect.Enabled=!Busy;
+            primary.Enabled=secondary.Enabled=import.Enabled=connect.Enabled=!Busy;
+            sync.Enabled=!Busy && publicRefresh==null;
             primary.Text=p==null?"":local?"应用到桌面":"下载并安装  "+p.Size;
             if (p!=null && p.Update) secondary.Text="下载更新  "+p.Size;
-            sourceInfo.Text=github.Connected?github.Repository+"\n"+(remote.Length>0?"只读 · "+remote.Length+" 套":"点刷新读取目录"):
-                github.Repository!=""?"授权已过期":"GitHub 私有仓库\n尚未连接";
-            connect.Text=github.Repository!=""?"管理连接":"连接 GitHub";
+            sourceInfo.Text=!usingPrivate?"公共素材 · 免登录\n"+(publicRefresh!=null?"正在读取目录…":shared.Length>0?shared.Length+" 套可按需下载":"点刷新读取目录"):
+                github.Connected?github.Repository+"\n"+(personal.Length>0?"只读 · "+personal.Length+" 套":"点刷新读取目录"):"私库授权已过期";
+            connect.Text=github.HasSavedCredential?"管理私库连接":"连接我的私库";
         }
         private void Status(string text) { note.Text=text; }
         private void Report(string text)
@@ -139,6 +141,7 @@ namespace Nut65Desk
         private async void Work(string text,Func<CancellationToken,string> execute,string success,bool focus=false)
         {
             if (Busy) return;
+            StopPublicRefresh();
             operation=new CancellationTokenSource();
             var ct=operation.Token;
             UpdateActions();Arrange();Status(text);
@@ -160,6 +163,54 @@ namespace Nut65Desk
                 if (closeWhenReady) Close();
             }
         }
+        private void StopPublicRefresh()
+        {
+            var pending=publicRefresh;
+            publicRefresh=null;
+            if (pending!=null) pending.Cancel();
+        }
+        private async void RefreshPublic()
+        {
+            if (Busy || usingPrivate || publicRefresh!=null) return;
+            var request=new CancellationTokenSource();
+            publicRefresh=request;
+            UpdateActions(); Status("正在读取公共素材，已安装的键盘可照常使用。");
+            try
+            {
+                Listing[] next=await Task.Run(()=>Catalog.Parse(github.ReadPublicCatalog(request.Token)));
+                if (publicRefresh!=request || IsDisposed || usingPrivate) return;
+                shared=next;
+                Scan(null);
+                Status("公共素材已更新，选中搭配即可按需下载。");
+            }
+            catch (Exception)
+            {
+                if (publicRefresh==request && !IsDisposed)
+                    Status("公共素材暂时不可用。可继续使用本地素材，稍后点刷新重试。");
+            }
+            finally
+            {
+                if (publicRefresh==request) {
+                    publicRefresh=null;
+                    if (!IsDisposed) UpdateActions();
+                }
+                request.Dispose();
+            }
+        }
+        private void SelectPage(int page)
+        {
+            if (page>=PublicPage && Busy) return;
+            if (page==PrivatePage && !github.Connected) {Connection();return;}
+            active=page; board="";
+            if (page>=PublicPage && usingPrivate!=(page==PrivatePage))
+            {
+                StopPublicRefresh();
+                usingPrivate=page==PrivatePage;
+                Scan(null);Status("当前来源 · "+SourceName);
+            }
+            else Filter(true);
+            if (page>=PublicPage && remote.Length==0) Reload();
+        }
         private void Connection()
         {
             if (Busy) return;
@@ -168,19 +219,23 @@ namespace Nut65Desk
                 var result=prompt.ShowDialog(this);
                 if (result==DialogResult.OK || result==DialogResult.Ignore)
                 {
-                    remote=new Listing[0]; Scan(null);
-                    if (result==DialogResult.Ignore) {ResetFilters(); Status("本机凭据已清除，已安装键盘仍可离线使用。"); return;}
-                    ResetFilters(); active=3; Filter(true);Reload();
+                    StopPublicRefresh();
+                    personal=new Listing[0];
+                    usingPrivate=result==DialogResult.OK;
+                    ResetFilters(); active=usingPrivate?PrivatePage:PublicPage; Scan(null);
+                    if (usingPrivate || shared.Length==0) Reload();
+                    else Status("已清除私库凭据，已切回公共素材。");
                 }
             }
         }
         private void Reload()
         {
             if (Busy) return;
+            if (!usingPrivate) { Scan(null); RefreshPublic(); return; }
             if (!github.Connected)
             {
                 Scan(null);
-                if (active==3) Connection();
+                if (active==PrivatePage) Connection();
                 else Status("本地素材已刷新。");
                 return;
             }
@@ -225,14 +280,17 @@ namespace Nut65Desk
         private void Download(Card p)
         {
             if (Busy || p==null || p.Remote==null || (p.Local!=null && !p.Update)) return;
-            if (p.Update && MessageBox.Show(this,"将用私库版本 "+p.Remote.version+" 替换本机的 "+p.Menu.model+" · "+p.Description+"。是否继续？",
+            bool fromPrivate=usingPrivate;
+            if (p.Update && MessageBox.Show(this,"将用"+SourceName+"版本 "+p.Remote.version+" 替换本机的 "+p.Menu.model+" · "+p.Description+"。是否继续？",
                 "更新素材",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
-            Work("正在连接私库…",ct=>{
+            Work("正在读取"+SourceName+"…",ct=>{
                 if(p.Update) EnsureIdle(p);
                 string path=Path.Combine(data,Guid.NewGuid().ToString("N")+".zip");
                 try
                 {
-                    github.Download(p.Id,p.Remote.size,path,n=>Report("下载 "+p.Remote.name+"   "+n+"%"),ct);
+                    Action<int> progress=n=>Report("下载 "+p.Remote.name+"   "+n+"%");
+                    if (fromPrivate) github.Download(p.Remote.id,p.Remote.size,path,progress,ct);
+                    else github.DownloadPublic(p.Remote.id,p.Remote.size,path,progress,ct);
                     Report("正在检查 SHA-256 和各视角图集…");
                     return store.Install(path,p.Id,p.Remote.sha256,p.Update,dir=>{
                         Artwork.Validate(dir);ct.ThrowIfCancellationRequested();
@@ -246,7 +304,7 @@ namespace Nut65Desk
         {
             var p=grid.Current;
             if(Busy||p==null||!p.Managed) return;
-            if(MessageBox.Show(this,"仅移除本机的 "+p.Menu.model+" · "+p.Description+"，保留私库附件。继续吗？",
+            if(MessageBox.Show(this,"仅移除本机的 "+p.Menu.model+" · "+p.Description+"，保留线上附件。继续吗？",
                 "移除素材",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
             Work("正在检查本地文件…",ct=>{EnsureIdle(p);ct.ThrowIfCancellationRequested();store.Remove(p.Id);return null;},"已从本机移除。");
         }

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from src.starter_keyboard import build_starter
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.16.1'
+VERSION = '1.16.2'
 RESVG_URL = 'https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip'
 ZIP_SHA256 = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
 EXE_SHA256 = '8073a55ddd245b317338e6ad6fdbbfc70a0b46976c25c2a16068dc60f2c27d46'

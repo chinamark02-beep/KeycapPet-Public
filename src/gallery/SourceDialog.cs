@@ -65,7 +65,7 @@ namespace Nut65Desk
                 try {source.Forget(); DialogResult=DialogResult.Ignore;}
                 catch(Exception) {msg.Text="无法清除凭据文件，请确认目录可写。";}
             });
-            Put(forget,24,415,146,42);forget.Visible=source.Repository!="";
+            Put(forget,24,415,146,42);forget.Visible=source.HasSavedCredential;
             Put(cancel,221,415,91,42);Put(go,323,415,165,42);
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if (pending!=null) {pending.Cancel();e.Cancel=true;msg.Text="正在取消连接…";}

@@ -12,14 +12,14 @@ namespace Nut65Desk
     // Release metadata is untrusted. Never use it as a path, URL, or command line.
     public sealed class Catalog
     {
+        internal const int ByteLimit = 12 * 1024 * 1024;
         public int formatVersion { get; set; }
         public Listing[] items { get; set; }
 
         internal static Listing[] Parse(byte[] data)
         {
-            const int limit = 12 * 1024 * 1024;
-            if (data.Length > limit) throw new InvalidDataException("素材目录超过 12 MiB。");
-            var reader = new JavaScriptSerializer { MaxJsonLength = limit, RecursionLimit = 24 };
+            if (data.Length > ByteLimit) throw new InvalidDataException("素材目录超过 12 MiB。");
+            var reader = new JavaScriptSerializer { MaxJsonLength = ByteLimit, RecursionLimit = 24 };
             var catalog = reader.Deserialize<Catalog>(new UTF8Encoding(false, true).GetString(data).TrimStart('\uFEFF'));
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (catalog == null || catalog.formatVersion != 1 || catalog.items == null || catalog.items.Length > 256)

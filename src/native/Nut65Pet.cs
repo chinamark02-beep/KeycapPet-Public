@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("键盘桌宠")]
 [assembly: AssemblyDescription("透明桌面键盘与独立键帽行程动画")]
-[assembly: AssemblyVersion("1.16.2.0")]
+[assembly: AssemblyVersion("1.16.3.0")]
 
 namespace Nut65Desk
 {
@@ -103,31 +103,34 @@ namespace Nut65Desk
             menu.Items.Insert(1, lighting);
             pawItem.Click += delegate { TogglePaws(); };
             menu.Items.Insert(2, pawItem);
-            menu.Items.Insert(0, new ToolStripMenuItem("素材库…", null, delegate {
-                try
-                {
-                    if (GalleryLink.Activate()) return;
-                    string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KeycapPet.Gallery.exe");
-                    using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })) { }
-                }
-                catch (Exception) { Notify("无法启动素材库，请检查安装文件。"); }
-            }));
+            menu.Items.Insert(0, new ToolStripMenuItem("素材库…", null, delegate { OpenGallery(); }));
             keyboards.DropDownOpening += delegate { RefreshKeyboards(); };
             clearGapItem.Click += delegate { ChangeSelection(selected, !settings.clearGaps, settings.effect); };
             menu.Items.Add(clearGapItem);
-            menu.Items.Add("移到当前屏幕右下角", null, delegate
-            {
-                CommitSize();
-                Place(Screen.FromPoint(Cursor.Position), true);
-                Save();
-            });
+            menu.Items.Add("移到当前屏幕右上角", null, delegate { MoveToCorner(Corner.TopRight); });
+            menu.Items.Add("移到当前屏幕右下角", null, delegate { MoveToCorner(Corner.BottomRight); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { Close(); });
             trayIcon = MakeIcon();
             tray = new NotifyIcon { Icon = trayIcon, Text = "键盘桌宠", ContextMenuStrip = menu };
+            tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) OpenGallery();
+            };
             StartWithAvailableKeyboard();
             RefreshKeyboards();
             UpdateControls();
+        }
+
+        private void OpenGallery()
+        {
+            try
+            {
+                if (GalleryLink.Activate()) return;
+                string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KeycapPet.Gallery.exe");
+                using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })) { }
+            }
+            catch (Exception) { Notify("无法启动素材库，请检查安装文件。"); }
         }
 
         private void StartWithAvailableKeyboard()
@@ -135,7 +138,8 @@ namespace Nut65Desk
             var packages = library.Scan().OrderBy(k => String.Equals(k.id, settings.keyboard, StringComparison.OrdinalIgnoreCase) ? 0 :
                 String.Equals(k.id, "mint68", StringComparison.OrdinalIgnoreCase) ? 1 : 2);
             Exception last = null;
-            var monitor = settings.x.HasValue && settings.y.HasValue
+            bool positioned = settings.x.HasValue && settings.y.HasValue;
+            var monitor = positioned
                 ? Screen.FromPoint(new Point(settings.x.Value, settings.y.Value)) : Screen.FromPoint(Cursor.Position);
             foreach (var package in packages)
             {
@@ -143,9 +147,9 @@ namespace Nut65Desk
                 {
                     try
                     {
-                        if (settings.x.HasValue && settings.y.HasValue) Location = new Point(settings.x.Value, settings.y.Value);
+                        if (positioned) Location = new Point(settings.x.Value, settings.y.Value);
                         ApplySelection(package, settings.clearGaps, id, monitor);
-                        Place(monitor, !settings.x.HasValue || !settings.y.HasValue);
+                        Place(monitor, positioned ? Corner.Keep : Corner.TopRight);
                         return;
                     }
                     catch (Exception e) { last = e; }
@@ -340,7 +344,7 @@ namespace Nut65Desk
                 ReplaceSurface(art, spec, monitor.WorkingArea, SelectedPercent, settings.clearGaps, activeEffect);
                 if (selected.Has2D && availableViews.Length != 0) settings.displayMode = mode;
                 settings.fixedView = id;
-                Place(monitor, false);
+                Place(monitor);
                 UpdateControls();
                 Save();
             }
@@ -361,7 +365,7 @@ namespace Nut65Desk
         private void AddSizeMenu()
         {
             string[] labels = { "小", "中", "大" };
-            int[] presets = { 22, 30, 42 };
+            int[] presets = { Preferences.DefaultSizePercent, 30, 42 };
             for (int i = 0; i < presets.Length; i++)
             {
                 int percent = presets[i];
@@ -503,7 +507,16 @@ namespace Nut65Desk
             return Math.Max(1, Math.Min(area.Width, width));
         }
 
-        private void Place(Screen monitor, bool anchor)
+        private enum Corner { Keep, TopRight, BottomRight }
+
+        private void MoveToCorner(Corner corner)
+        {
+            CommitSize();
+            Place(Screen.FromPoint(Cursor.Position), corner);
+            Save();
+        }
+
+        private void Place(Screen monitor, Corner corner = Corner.Keep)
         {
             Rectangle area = monitor.WorkingArea;
             int width = WidthFor(art, viewSpec, area, SelectedPercent);
@@ -514,7 +527,10 @@ namespace Nut65Desk
                 if (previous != null) previous.Dispose();
             }
             Size size = ViewSize(width);
-            Point position = anchor ? new Point(area.Right - size.Width - 24, area.Bottom - size.Height - 24) : Location;
+            Point position = Location;
+            // Leave room for the floating lock and controls above the keys.
+            if (corner == Corner.TopRight) position = new Point(area.Right - size.Width - 24, area.Top + 48);
+            if (corner == Corner.BottomRight) position = new Point(area.Right - size.Width - 24, area.Bottom - size.Height - 24);
             Bounds = new Rectangle(Constrain(position, area, size.Width, size.Height), size);
             ShowSize(SelectedPercent, surface.Width);
             if (IsHandleCreated) Animate(true);
@@ -529,7 +545,7 @@ namespace Nut65Desk
                 var monitor = Screen.FromRectangle(Bounds);
                 ApplySelection(package, clear, effect, monitor);
                 settings.effect = effect;
-                Place(monitor, false);
+                Place(monitor);
                 UpdateControls();
                 Save();
             }
@@ -539,7 +555,7 @@ namespace Nut65Desk
         private void FitCurrentScreen()
         {
             var monitor = Screen.FromRectangle(Bounds);
-            try { Place(monitor, false); }
+            try { Place(monitor); }
             catch (Exception error)
             {
                 Location = Constrain(Location, monitor.WorkingArea, Width, Height);
@@ -655,7 +671,8 @@ namespace Nut65Desk
             clearGapItem.Checked = clear;
             MarkKeyboardPath(keyboards, package.id);
             Text = "键盘桌宠 · " + package.name;
-            tray.Text = Text.Length > 63 ? Text.Substring(0,63) : Text;
+            const string shortcut = " · 双击打开素材库";
+            tray.Text = (Text.Length > 63 - shortcut.Length ? Text.Substring(0, 62 - shortcut.Length) + "…" : Text) + shortcut;
         }
 
         private static Point Constrain(Point p, Rectangle area, int width, int height)
@@ -802,7 +819,7 @@ namespace Nut65Desk
                 if (view != "2d") settings.fixedView = view;
                 // A newly installed revision can have the same ID and folder.
                 ApplySelection(package, settings.clearGaps, settings.effect, monitor, true);
-                Place(monitor, false);
+                Place(monitor);
                 UpdateControls();
                 Save();
                 return 1;

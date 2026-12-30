@@ -159,7 +159,7 @@ namespace Nut65Desk
     public sealed class Preferences
     {
         internal const int MinSizePercent = 10;
-        internal const int DefaultSizePercent = 30;
+        internal const int DefaultSizePercent = 22;
         internal const int MaxSizePercent = 70;
         internal const int MinBrightness = 50;
         internal const int DefaultBrightness = 100;

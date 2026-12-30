@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("KeycapPet 素材库")]
-[assembly: AssemblyVersion("1.16.2.0")]
+[assembly: AssemblyVersion("1.16.3.0")]
 
 namespace Nut65Desk
 {
@@ -48,6 +48,7 @@ namespace Nut65Desk
         private readonly CardGrid grid=new CardGrid();
         private readonly Label brand=PaintKit.Label("KeycapPet",PaintKit.Title), heading=PaintKit.Label("全部素材",PaintKit.Title),
             counts=PaintKit.Label("",PaintKit.Small), note=PaintKit.Label("",PaintKit.Small),
+            publicSummary=PaintKit.Label("",PaintKit.Normal),
             sourceInfo=PaintKit.Label("",PaintKit.Small), modelTitle=PaintKit.Label("按型号浏览",PaintKit.Small),
             modelName=PaintKit.Label("",PaintKit.Title), caption=PaintKit.Label(""),
             detailTitle=PaintKit.Label("素材预览",PaintKit.Strong), specs=PaintKit.Label("",PaintKit.Small);
@@ -55,7 +56,7 @@ namespace Nut65Desk
         private readonly PictureBox hero=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,Cursor=Cursors.Hand};
         private readonly Panel models=new Panel {AutoScroll=true};
         private readonly List<Button> tabs=new List<Button>(),filters=new List<Button>(),angles=new List<Button>();
-        private readonly Button import,connect,sync,primary,secondary,remove,star,reset,sort,cancel;
+        private readonly Button import,connect,sync,downloadAll,primary,secondary,remove,star,reset,sort,cancel;
         private readonly HashSet<string> favorites=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<Card> all=new List<Card>();
         private Listing[] shared=new Listing[0], personal=new Listing[0];
@@ -65,6 +66,7 @@ namespace Nut65Desk
             set { if (usingPrivate) personal=value; else shared=value; }
         }
         private string SourceName { get { return usingPrivate ? "私库" : "公共素材"; } }
+        private bool ShowPublic { get { return !usingPrivate && (active==0 || active==PublicPage); } }
         private int active;
         private string board="",view="left";
         private int ordering;
@@ -78,13 +80,14 @@ namespace Nut65Desk
         private int D(double x) { return (int)Math.Round(x*scale); }
         private bool IsFavorite(Card p) {return favorites.Contains(p.Id);}
         private static void Add(Control parent,params Control[] children) {parent.Controls.AddRange(children);}
-        internal Gallery(string included, string root)
+        internal Gallery(string included, string root) : this(included,root,null) { }
+        private Gallery(string included, string root, GitHubSource source)
         {
             builtin=included; user=Path.Combine(root,"Keyboards"); data=Path.Combine(root,"Gallery");
             prefs=Path.Combine(root,"settings.json"); likes=Path.Combine(data,"favorites.txt");
             Directory.CreateDirectory(data);
             store=new PackageStore(builtin,user);
-            github=new GitHubSource(data);
+            github=source??new GitHubSource(data);
             usingPrivate=github.Connected;
             if (File.Exists(likes)) foreach (var s in File.ReadAllLines(likes)) favorites.Add(s);
             AutoScaleMode=AutoScaleMode.None;
@@ -101,7 +104,12 @@ namespace Nut65Desk
             import=PaintKit.Button("导入 ZIP",delegate { Import(); });
             connect=PaintKit.Button("连接我的私库",delegate { Connection(); });
             sync=PaintKit.Button("刷新",delegate { Reload(); });
-            cancel=PaintKit.Button("取消",delegate { if (operation!=null) operation.Cancel(); });
+            downloadAll=PaintKit.Button("下载全部",delegate { DownloadAll(); });
+            downloadAll.Font=PaintKit.Strong;
+            cancel=PaintKit.Button("取消",delegate {
+                if (operation==null) return;
+                cancel.Enabled=false; operation.Cancel(); Status("正在取消…");
+            });
             reset=PaintKit.Button("重置",delegate { ResetFilters(); });
             sort=PaintKit.Button(sorts[0],delegate {ordering=(ordering+1)%sorts.Length;sort.Text=sorts[ordering]; Filter(true);});
             primary=PaintKit.Button("应用到桌面",delegate {Primary();});
@@ -116,7 +124,7 @@ namespace Nut65Desk
             search.TextChanged+=delegate {Filter(true);};
             grid.ScaleFactor=scale;
             grid.ImageFor=Thumbnail; grid.SelectCard=SelectItem; grid.ToggleFavorite=Toggle; grid.Favorite=IsFavorite;
-            Add(this,rail,detail,grid,search,heading,counts,sort,reset,sync,import,note,cancel);
+            Add(this,rail,detail,grid,search,heading,counts,sort,reset,sync,import,note,cancel,publicSummary,downloadAll);
             Add(rail,brand,modelTitle,models,sourceInfo,connect);
             Add(detail,detailTitle,star,hero,modelName,caption,specs,primary,secondary,remove);
             for (int i=0;i<pages.Length;i++)
@@ -148,7 +156,7 @@ namespace Nut65Desk
                 SendMessage(search.Handle,0x1501,IntPtr.Zero,"搜索键盘、配色或键帽…");
                 Scan(null);
                 Status("选择「公共素材」可免登录下载。按 Ctrl + F 搜索。");
-                if (!usingPrivate && all.Any(c=>c.BuiltIn && c.Id=="mint68")) RefreshPublic();
+                if (!usingPrivate && (all.Count==0 || all.Any(c=>c.BuiltIn && c.Id=="mint68"))) RefreshPublic();
             };
             Activated+=delegate { if (all.Count>0 && !Busy) { ReadCurrent(); grid.Invalidate(); UpdateActions(); } };
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
@@ -164,6 +172,7 @@ namespace Nut65Desk
         {
             int w=ClientSize.Width, h=ClientSize.Height;
             int a=D(182),b=Math.Max(D(302),Math.Min(D(418),(int)(w*.276)));
+            b=Math.Max(D(235),Math.Min(b,w-a-D(396)));
             int x=a+D(18),m=w-x-b-D(12);
             rail.SetBounds(0,0,a,h);detail.SetBounds(w-b,0,b,h);
             brand.SetBounds(D(18),D(14),a-D(25),D(42));
@@ -172,13 +181,17 @@ namespace Nut65Desk
             models.SetBounds(D(10),D(312),a-D(14),Math.Max(1,h-D(418)));
             sourceInfo.SetBounds(D(13),h-D(95),a-D(26),D(42));
             connect.SetBounds(D(10),h-D(49),a-D(20),D(36));
-            heading.SetBounds(x,D(12),m-D(190),D(40));
-            sync.SetBounds(x+m-D(78),D(16),D(64),D(33));
-            import.SetBounds(x+m-D(180),D(16),D(94),D(33));
-            search.SetBounds(x,D(65),m-D(14),D(30));
-            for (int i=0;i<filters.Count;i++) filters[i].SetBounds(x+D(i*66),D(106),D(60),D(31));
-            sort.SetBounds(x+m-D(157),D(106),D(78),D(31));reset.SetBounds(x+m-D(73),D(106),D(59),D(31));
-            grid.SetBounds(x,D(154),m,h-D(194));
+            int refreshWidth=D(ShowPublic?116:64), offset=D(ShowPublic?46:0);
+            heading.SetBounds(x,D(12),m-D(126)-refreshWidth,D(40));
+            sync.SetBounds(x+m-D(14)-refreshWidth,D(16),refreshWidth,D(33));
+            import.SetBounds(sync.Left-D(102),D(16),D(94),D(33));
+            publicSummary.Visible=downloadAll.Visible=ShowPublic;
+            publicSummary.SetBounds(x,D(61),m-D(182),D(35));
+            downloadAll.SetBounds(x+m-D(172),D(61),D(158),D(35));
+            search.SetBounds(x,D(65)+offset,m-D(14),D(30));
+            for (int i=0;i<filters.Count;i++) filters[i].SetBounds(x+D(i*66),D(106)+offset,D(60),D(31));
+            sort.SetBounds(x+m-D(157),D(106)+offset,D(78),D(31));reset.SetBounds(x+m-D(73),D(106)+offset,D(59),D(31));
+            grid.SetBounds(x,D(154)+offset,m,h-D(194)-offset);
             counts.SetBounds(x,h-D(37),D(66),D(31));
             note.SetBounds(x+D(65),h-D(37),m-D(Busy?149:80),D(31));
             cancel.SetBounds(x+m-D(78),h-D(36),D(64),D(30));cancel.Visible=Busy;
@@ -268,6 +281,7 @@ namespace Nut65Desk
             }
             foreach(Button b in models.Controls) { PaintKit.On(b,b.Text==board); if (b.Text!=board) b.BackColor=PaintKit.Rail; }
             for(int i=0;i<flags.Length;i++) PaintKit.On(filters[i],flags[i]);
+            if (downloadAll.Visible!=ShowPublic) Arrange();
             grid.Arrange(resetScroll);Details();
             if (!Busy) foreach(var card in grid.Items.Take(12)) Thumbnail(card);
         }

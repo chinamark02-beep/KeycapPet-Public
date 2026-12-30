@@ -1,4 +1,4 @@
-"""Generate Mint 68, the standalone 65% keyboard for an engine-only checkout."""
+"""Generate Snow 68, the standalone 65% keyboard for an engine-only checkout."""
 import json
 
 WIDTH, HEIGHT, FRAMES = 1320, 440, 7
@@ -48,11 +48,34 @@ GLYPHS = {
 }
 LABELS = dict(Escape='ESC', Delete='DEL', PageUp='PGU', PageDown='PGD', CapsLock='CAPS',
               End='END', AltLeft='ALT', AltRight='ALT', ControlLeft='CTRL', ControlRight='CTRL')
-# Top, skirt and ink colors.
-IVORY = ('f2f6f2', 'a1b2b2', '27393e')
-GRAPHITE = ('495b66', '24333d', 'eef9f7')
-MINT = ('80e7c9', '319f89', '153e3b')
-AMBER = ('ffbc50', 'c4651f', '59290a')
+EFFECTS = {'tone': ('#292929', .28), 'color': ('#ffac25', .82)}
+
+# A single set of gradients serves every cap, from the 1u arrows to the spacebar.
+FINISH = """
+<defs>
+  <linearGradient id="case" x2="0" y2="1">
+    <stop stop-color="#dadada"/>
+    <stop offset=".01" stop-color="#fff"/>
+    <stop offset=".06" stop-color="#fafafa"/>
+    <stop offset=".93" stop-color="#ebebeb"/>
+    <stop offset=".97" stop-color="#fff"/>
+    <stop offset=".984" stop-color="#dedede"/>
+    <stop offset="1" stop-color="#aaa"/>
+  </linearGradient>
+  <linearGradient id="skirt" x2="0" y2="1">
+    <stop stop-color="#fafafa"/>
+    <stop offset=".5" stop-color="#ccc"/>
+    <stop offset=".8" stop-color="#d7d7d7"/>
+    <stop offset=".95" stop-color="#bcbcbc"/>
+    <stop offset="1" stop-color="#999"/>
+  </linearGradient>
+  <linearGradient id="dish" x2="0" y2="1">
+    <stop stop-color="#eaeaea"/>
+    <stop offset=".24" stop-color="#f8f8f8"/>
+    <stop offset=".69" stop-color="#fff"/>
+    <stop offset="1" stop-color="#f5f5f5"/>
+  </linearGradient>
+</defs>"""
 
 
 def layout():
@@ -73,61 +96,57 @@ def layout():
 
 def legend(code):
     if code == 'Space':
-        # Paw pad and toes, flanked by fine rules.
-        return ('<path d="M-10 6Q0-11 10 6Q15 17 0 13Q-15 17-10 6"/>'
-                '<path d="M-67 3H-25M25 3H67" stroke="currentColor" stroke-width="2" opacity=".5"/>'
+        return ('<g opacity=".7"><path d="M-10 6Q0-11 10 6Q15 17 0 13Q-15 17-10 6"/>'
                 + ''.join(f'<ellipse cx="{x}" cy="{y}" rx="3.5" ry="5"/>'
-                          for x, y in [(-13, -3), (-5, -10), (5, -10), (13, -3)]))
+                          for x, y in [(-13, -3), (-5, -10), (5, -10), (13, -3)]) + '</g>')
     name = 'Shift' if code.startswith('Shift') else code.removeprefix('Key').removeprefix('Digit')
     symbols = LABELS[code] if code in LABELS else [name]
-    scale = .64 if len(symbols) > 1 else 1
-    paths = ''.join(f'<path transform="translate({i*22} 0)" d="{GLYPHS[ch]}"/>'
+    # Keep short legends legible even at a desktop width of about 420 pixels.
+    scale, stroke = (.74, 3.9) if len(symbols) > 1 else (1.15, 3.2)
+    paths = ''.join(f'<path transform="translate({i*20} 0)" d="{GLYPHS[ch]}"/>'
                     for i, ch in enumerate(symbols))
-    return (f'<g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round" '
-            f'stroke-linejoin="round" transform="scale({scale}) translate({4-len(symbols)*11} -10)">{paths}</g>')
+    return (f'<g fill="none" stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round" '
+            f'stroke-linejoin="round" transform="scale({scale}) translate({3-len(symbols)*10} -10)">{paths}</g>')
 
 
-def cap(key, frame):
+def cap(key, frame, effect=None):
     code, width = key['code'], key['w']
-    palette = GRAPHITE if code in LABELS or code in ('Tab', 'Backspace', 'ShiftLeft', 'ShiftRight',
-                                                      'MetaLeft', 'ContextMenu') else IVORY
-    if code.startswith('Arrow') or code in ('Space', 'Enter', 'Escape'):
-        palette = MINT
     depth = frame / (FRAMES - 1)
+    y = 3 + round(10*depth)
+    # The lower edge stays fixed while the dish and its legends travel together.
+    body = f'x="2" y="{y}" width="{width-4}" height="{78-y}" rx="12"'
+    # The offline HTML preview toggles these overlays without duplicating the legends.
+    layers = []
+    modes = EFFECTS if effect is None else (effect,)
+    for mode in modes:
+        tint, opacity = EFFECTS[mode]
+        attrs = ''
+        if effect is None:
+            display = 'inline' if mode == 'tone' else 'none'
+            attrs = f' data-feedback="{mode}" display="{display}"'
+        layers.append(f'<rect {body} fill="{tint}" opacity="{opacity*depth:.3f}"{attrs}/>')
+    ridge = ('<rect x="-9" y="20" width="18" height="3" rx="1.5" opacity=".28"/>'
+             if code in ('KeyF', 'KeyJ') else '')
+    return (f'<rect {body} fill="url(#skirt)" stroke="#999" stroke-width="1"/>'
+            f'<rect x="7" y="{y+1}" width="{width-14}" height="58" rx="9" fill="url(#dish)" '
+            f'stroke="white" stroke-width="2"/>'
+            f'{"".join(layers)}'
+            f'<g transform="translate({width//2} {y+30})" color="#373737" fill="currentColor">'
+            f'{legend(code)}{ridge}</g>')
 
-    def blend(start, end):
-        return '#' + bytes(round(a + (b-a)*depth)
-                           for a, b in zip(bytes.fromhex(start), bytes.fromhex(end))).hex()
 
-    face, skirt, ink = map(blend, palette, AMBER)
-    if palette == GRAPHITE:
-        # Interpolating white through brown would hide modifier labels mid-stroke.
-        ink = '#' + GRAPHITE[2] if depth < .3 else '#152529'
-    y = 4 + round(9*depth)
-    ridge = '<rect x="-9" y="20" width="18" height="3" rx="1.5" opacity=".25"/>' if code in ('KeyF', 'KeyJ') else ''
-    return (f'<rect x="3" y="{y}" width="{width-6}" height="{77-y}" rx="13" fill="{skirt}"/>'
-            f'<rect x="5" y="{y}" width="{width-10}" height="60" rx="12" fill="{face}"/>'
-            f'<rect x="6" y="{y+1}" width="{width-12}" height="58" rx="11" fill="url(#satin)" '
-            f'stroke="white" stroke-opacity=".32"/>'
-            f'<g transform="translate({width//2} {y+30})" color="{ink}" fill="{ink}">{legend(code)}{ridge}</g>')
-
-
-def svg(keys, dark=None):
+def svg(keys, dark=None, effect='tone'):
     # The HTML preview toggles frames inside each key. Desktop atlases stack
     # complete boards vertically, so the runtime can copy one cell per key.
     preview = dark is None
     height = HEIGHT if preview else HEIGHT * FRAMES
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}">',
-             '<defs><linearGradient id="satin" x2="0" y2="1">'
-             '<stop stop-color="white" stop-opacity=".2"/>'
-             '<stop offset=".58" stop-color="white" stop-opacity="0"/>'
-             '<stop offset="1" stop-color="#13282a" stop-opacity=".07"/></linearGradient></defs>']
-    rim = ('<path fill-rule="evenodd" fill="#263741" d="M34 0H1286Q1320 0 1320 34V406Q1320 440 1286 440'
-           'H34Q0 440 0 406V34Q0 0 34 0ZM34 17H1286Q1303 17 1303 34V406Q1303 423 1286 423'
-           'H34Q17 423 17 406V34Q17 17 34 17Z"/>'
-           '<rect x="4" y="4" width="1312" height="429" rx="28" fill="none" stroke="#516673" stroke-width="3"/>'
-           '<rect x="609" y="426" width="102" height="4" rx="2" fill="#80e7c9"/>')
-    plate = '<rect x="12" y="12" width="1296" height="416" rx="22" fill="#142029"/>'
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}">', FINISH]
+    rim = ('<path fill-rule="evenodd" fill="url(#case)" stroke="#aaa" stroke-width="2" d="M34 1H1286Q1319 1 1319 34'
+           'V406Q1319 439 1286 439H34Q1 439 1 406V34Q1 1 34 1ZM34 19H1286Q1301 19 1301 34'
+           'V406Q1301 421 1286 421H34Q19 421 19 406V34Q19 19 34 19Z"/>'
+           '<rect x="4" y="4" width="1312" height="425" rx="27" fill="none" stroke="white" stroke-width="3"/>'
+           '<rect x="619" y="426" width="82" height="4" rx="2" fill="white" stroke="#bbb"/>')
+    plate = '<rect x="12" y="12" width="1296" height="416" rx="22" fill="#555"/>'
     if preview:
         parts.extend(['<g data-gap="clear"/>', f'<g data-gap="dark" display="none">{plate}</g>', rim])
         for key in keys:
@@ -143,20 +162,24 @@ def svg(keys, dark=None):
                 parts.append(plate)
             parts.append(rim)
             for key in keys:
-                parts.append(f'<g transform="translate({key["x"]} {key["y"]})">{cap(key, f)}</g>')
+                parts.append(f'<g transform="translate({key["x"]} {key["y"]})">{cap(key, f, effect)}</g>')
             parts.append('</g>')
     return '\n'.join(parts + ['</svg>'])
 
 
 def build_starter(keyboards):
-    info = dict(formatVersion=1, id='mint68', name='Mint 68',
-                menu=dict(model='Mint 68', color='石墨薄荷', keycaps='薄荷猫爪'),
-                capabilities=dict(modes=['2d'], views=[], effects=['color'], lighting=['off']))
+    # Keep the original package ID for saved settings and gallery selection.
+    info = dict(formatVersion=1, id='mint68', name='Snow 68',
+                menu=dict(model='Snow 68', color='纯白', keycaps='雪白猫爪'),
+                capabilities=dict(modes=['2d'], views=[], effects=list(EFFECTS), lighting=['off']))
     folder = keyboards / info['id']
     folder.mkdir(parents=True)
     model = layout()
     for name, data in [('keyboard', info), ('layout', model)]:
         (folder/f'{name}.json').write_text(json.dumps(data, ensure_ascii=False, indent=2)+'\n', encoding='utf8')
-    for name, dark in [('keyboard', None), ('atlas', False), ('atlas-dark', True)]:
-        (folder/f'{name}.svg').write_text(svg(model['keys'], dark), encoding='utf8')
+    (folder/'keyboard.svg').write_text(svg(model['keys']), encoding='utf8')
+    for name, dark in [('atlas', False), ('atlas-dark', True)]:
+        for effect in EFFECTS:
+            suffix = '' if effect == 'color' else '-' + effect
+            (folder/f'{name}{suffix}.svg').write_text(svg(model['keys'], dark, effect), encoding='utf8')
     return folder

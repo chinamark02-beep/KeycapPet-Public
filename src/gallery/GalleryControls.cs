@@ -56,6 +56,7 @@ namespace Nut65Desk
         internal List<Card> Items = new List<Card>();
         internal Card Current;
         internal string Applied;
+        internal string EmptyMessage;
         internal Func<Card,Bitmap> ImageFor;
         internal Func<Card,bool> Favorite;
         internal Action<Card> SelectCard, ToggleFavorite;
@@ -132,7 +133,7 @@ namespace Nut65Desk
             var g=e.Graphics;
             if (Items.Count==0)
             {
-                PaintKit.Line(g,"没有匹配的素材，请尝试其他筛选条件。",new Rectangle(0,D(40),Width,D(40)),PaintKit.Normal,PaintKit.Dim);
+                PaintKit.Line(g,EmptyMessage??"没有匹配的素材，请尝试其他筛选条件。",new Rectangle(0,D(40),Width,D(40)),PaintKit.Normal,PaintKit.Dim);
                 return;
             }
             for (int i=0;i<Items.Count;i++)

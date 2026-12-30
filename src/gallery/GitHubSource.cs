@@ -355,6 +355,9 @@ namespace Nut65Desk
                     using (var request = new HttpRequestMessage(form == null ? HttpMethod.Get : HttpMethod.Post, uri))
                     {
                         request.Headers.UserAgent.ParseAdd("KeycapPet-Gallery/1.0");
+                        // A new release can reuse the same catalog and ZIP names.
+                        if (asset && s==null)
+                            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
                         request.Headers.Accept.ParseAdd(asset ? "application/octet-stream" :
                             (form == null ? "application/vnd.github+json" : "application/json"));
                         if (form != null) request.Content = new FormUrlEncodedContent(form);

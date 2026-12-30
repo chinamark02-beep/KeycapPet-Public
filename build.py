@@ -1,4 +1,4 @@
-"""Build and test KeycapPet Lite with Mint 68 on Windows."""
+"""Build and test KeycapPet Lite with Snow 68 on Windows."""
 import argparse
 import hashlib
 import os
@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from src.starter_keyboard import build_starter
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.16.2'
+VERSION = '1.16.3'
 RESVG_URL = 'https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip'
 ZIP_SHA256 = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
 EXE_SHA256 = '8073a55ddd245b317338e6ad6fdbbfc70a0b46976c25c2a16068dc60f2c27d46'
@@ -83,12 +83,13 @@ def build_keyboard(work, payload, renderer):
         if mode == 'png':
             for svg in board.glob('atlas*.svg'):
                 run(renderer, '--skip-system-fonts', svg, svg.with_suffix('.png'))
-        for gap in ('clear', 'dark'):
-            shot = work / f'{mode}-{gap}.png'
-            run(payload / 'KeycapPet.exe', '--self-test', board, shot, 'color', gap, mode)
-            if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
-                raise ValueError(f'Invalid Mint 68 self-test image ({mode}, {gap})')
-    print('Mint 68 passed SVG and PNG self-tests with clear and dark gaps.', flush=True)
+        for effect in ('tone', 'color'):
+            for gap in ('clear', 'dark'):
+                shot = work / f'{mode}-{effect}-{gap}.png'
+                run(payload / 'KeycapPet.exe', '--self-test', board, shot, effect, gap, mode)
+                if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                    raise ValueError(f'Invalid Snow 68 self-test image ({mode}, {effect}, {gap})')
+    print('Snow 68 passed both press effects with SVG/PNG and clear/dark gaps.', flush=True)
 
 
 def build_installer(work, payload):

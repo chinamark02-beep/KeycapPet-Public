@@ -18,6 +18,7 @@ namespace Nut65Desk
         private int revision;
         private CancellationTokenSource operation;
         private CancellationTokenSource publicRefresh;
+        private bool publicFailed;
         private bool Busy { get {return operation!=null;} }
 
         private void ClearImages()
@@ -92,7 +93,7 @@ namespace Nut65Desk
                 if (id!=revision || IsDisposed) image.Dispose();
                 else ShowHero(image);
             }
-            catch (Exception) { if (!IsDisposed && id==revision) Status("预览失败，请检查图集和安装目录。"); }
+            catch (Exception) { if (!IsDisposed && id==revision && !Busy) Status("预览失败，请检查图集和安装目录。"); }
             finally {previewLock.Release();}
         }
         private void Zoom()
@@ -121,16 +122,44 @@ namespace Nut65Desk
             remove.Text=remove.Enabled?"移除":"使用中";
             primary.Enabled=secondary.Enabled=import.Enabled=connect.Enabled=!Busy;
             sync.Enabled=!Busy && publicRefresh==null;
+            sync.Text=ShowPublic?"刷新公共素材":"刷新";
+            sync.BackColor=ShowPublic?PaintKit.Moss:PaintKit.Tile;
+            sync.ForeColor=ShowPublic?PaintKit.Mint:PaintKit.Ink;
+            UpdatePublicActions();
             primary.Text=p==null?"":local?"应用到桌面":"下载并安装  "+p.Size;
             if (p!=null && p.Update) secondary.Text="下载更新  "+p.Size;
             sourceInfo.Text=!usingPrivate?"公共素材 · 免登录\n"+(publicRefresh!=null?"正在读取目录…":shared.Length>0?shared.Length+" 套可按需下载":"点刷新读取目录"):
                 github.Connected?github.Repository+"\n"+(personal.Length>0?"只读 · "+personal.Length+" 套":"点刷新读取目录"):"私库授权已过期";
             connect.Text=github.HasSavedCredential?"管理私库连接":"连接我的私库";
         }
-        private void Status(string text) { note.Text=text; }
-        private void Report(string text)
+        private IEnumerable<Card> MissingPublic()
         {
-            if (!IsDisposed) BeginInvoke((Action)delegate { if (Busy) Status(text); });
+            // Work from the whole public catalog, independent of search and filters.
+            return all.Where(c=>!usingPrivate && c.Remote!=null && c.Local==null);
+        }
+        private void UpdatePublicActions()
+        {
+            int missing=MissingPublic().Count();
+            bool loading=publicRefresh!=null;
+            string count="公共素材 "+shared.Length+" 套";
+            publicSummary.Text=loading?(shared.Length>0?count+"  ·  刷新中…":"正在读取公共素材…"):
+                publicFailed?(shared.Length==0?"公共素材加载失败，请重试":"刷新失败，保留原目录 "+shared.Length+" 套"):
+                shared.Length==0?"点击「刷新公共素材」读取目录":count+"  ·  已有 "+(shared.Length-missing)+" 套";
+            publicSummary.ForeColor=publicFailed?PaintKit.Hex(0xffbf87):PaintKit.Ink;
+            downloadAll.Text=missing>0?"下载全部（"+missing+" 套）":shared.Length>0?"已全部安装":"下载全部";
+            downloadAll.Enabled=ShowPublic && !Busy && !loading && missing>0;
+            downloadAll.BackColor=downloadAll.Enabled?PaintKit.Mint:PaintKit.Tile;
+            downloadAll.ForeColor=downloadAll.Enabled?PaintKit.Page:PaintKit.Dim;
+            grid.EmptyMessage=active!=PublicPage || shared.Length>0?null:
+                loading?"正在读取公共素材和缩略图…":publicFailed?"请检查网络后点击「刷新公共素材」。":"目录为空，请点击「刷新公共素材」。";
+            if (grid.Items.Count==0) grid.Invalidate();
+        }
+        private void Status(string text) { note.Text=text; }
+        private void Report(string text,CancellationToken ct)
+        {
+            if (!IsDisposed) BeginInvoke((Action)delegate {
+                if (Busy && operation.Token==ct && !ct.IsCancellationRequested) Status(text);
+            });
         }
         private static string Friendly(Exception error)
         {
@@ -138,18 +167,24 @@ namespace Nut65Desk
             if (error is UnauthorizedAccessException) return "没有目录访问权限，请检查本地素材文件。";
             return "未能完成操作，请检查网络、目录和素材包格式。";
         }
-        private async void Work(string text,Func<CancellationToken,string> execute,string success,bool focus=false)
+        private void Work(string text,Func<CancellationToken,string> execute,string success,bool focus=false)
+        {
+            Work(text,execute,id=>{
+                if (focus) ResetFilters();
+                Scan(id); Status(success);
+            });
+        }
+        private async void Work(string text,Func<CancellationToken,string> execute,Action<string> complete)
         {
             if (Busy) return;
             StopPublicRefresh();
             operation=new CancellationTokenSource();
             var ct=operation.Token;
-            UpdateActions();Arrange();Status(text);
+            cancel.Enabled=true; UpdateActions();Arrange();Status(text);
             try
             {
-                string id=await Task.Run(()=>execute(ct));
-                if (focus) ResetFilters();
-                Scan(id); Status(success);
+                string result=await Task.Run(()=>execute(ct));
+                complete(result);
             }
             catch (OperationCanceledException) {Status("已取消。");}
             catch (Exception e)
@@ -174,19 +209,33 @@ namespace Nut65Desk
             if (Busy || usingPrivate || publicRefresh!=null) return;
             var request=new CancellationTokenSource();
             publicRefresh=request;
+            publicFailed=false;
             UpdateActions(); Status("正在读取公共素材，已安装的键盘可照常使用。");
             try
             {
-                Listing[] next=await Task.Run(()=>Catalog.Parse(github.ReadPublicCatalog(request.Token)));
+                if (shared.Length==0)
+                {
+                    var saved=await Task.Run(()=>PublicCatalogCache.Read(data));
+                    if (publicRefresh!=request || IsDisposed || usingPrivate) return;
+                    if (saved!=null && saved.Length>0)
+                    {
+                        shared=saved;
+                        Scan(null);
+                        Status("已显示上次的公共目录，正在检查更新。");
+                    }
+                }
+                Listing[] next=await Task.Run(()=>PublicCatalogCache.Refresh(github,data,request.Token));
                 if (publicRefresh!=request || IsDisposed || usingPrivate) return;
                 shared=next;
                 Scan(null);
-                Status("公共素材已更新，选中搭配即可按需下载。");
+                Status(next.Length>0?"已加载 "+next.Length+" 套公共素材。可单独下载或下载全部。":"公共素材目录为空，请稍后刷新。");
             }
             catch (Exception)
             {
-                if (publicRefresh==request && !IsDisposed)
-                    Status("公共素材暂时不可用。可继续使用本地素材，稍后点刷新重试。");
+                if (publicRefresh==request && !IsDisposed) {
+                    publicFailed=true;
+                    Status("无法刷新公共素材，请检查网络后重试。也可导入 ZIP。");
+                }
             }
             finally
             {
@@ -201,6 +250,7 @@ namespace Nut65Desk
         {
             if (page>=PublicPage && Busy) return;
             if (page==PrivatePage && !github.Connected) {Connection();return;}
+            if (page==PublicPage) { Array.Clear(flags,0,flags.Length); search.Clear(); }
             active=page; board="";
             if (page>=PublicPage && usingPrivate!=(page==PrivatePage))
             {
@@ -209,7 +259,7 @@ namespace Nut65Desk
                 Scan(null);Status("当前来源 · "+SourceName);
             }
             else Filter(true);
-            if (page>=PublicPage && remote.Length==0) Reload();
+            if (page>=PublicPage && remote.Length==0 && publicRefresh==null) Reload();
         }
         private void Connection()
         {
@@ -230,8 +280,12 @@ namespace Nut65Desk
         }
         private void Reload()
         {
-            if (Busy) return;
-            if (!usingPrivate) { Scan(null); RefreshPublic(); return; }
+            if (Busy || publicRefresh!=null) return;
+            if (!usingPrivate)
+            {
+                if (ShowPublic) { board=""; Array.Clear(flags,0,flags.Length); search.Clear(); }
+                Scan(null); RefreshPublic(); return;
+            }
             if (!github.Connected)
             {
                 Scan(null);
@@ -283,22 +337,72 @@ namespace Nut65Desk
             bool fromPrivate=usingPrivate;
             if (p.Update && MessageBox.Show(this,"将用"+SourceName+"版本 "+p.Remote.version+" 替换本机的 "+p.Menu.model+" · "+p.Description+"。是否继续？",
                 "更新素材",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
-            Work("正在读取"+SourceName+"…",ct=>{
-                if(p.Update) EnsureIdle(p);
-                string path=Path.Combine(data,Guid.NewGuid().ToString("N")+".zip");
+            Work("正在读取"+SourceName+"…",ct=>InstallDownload(p,fromPrivate,"",ct),
+                "已安装，点击「应用到桌面」即可使用。",true);
+        }
+        private string InstallDownload(Card p,bool fromPrivate,string position,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(p.Update) EnsureIdle(p);
+            string path=Path.Combine(data,Guid.NewGuid().ToString("N")+".zip");
+            try
+            {
+                Action<int> progress=n=>Report(position+"下载 "+n+"%  ·  "+p.Remote.name,ct);
+                if (fromPrivate) github.Download(p.Remote.id,p.Remote.size,path,progress,ct);
+                else github.DownloadPublic(p.Remote.id,p.Remote.size,path,progress,ct);
+                Report(position+"正在校验 SHA-256 和各视角图集…",ct);
+                return store.Install(path,p.Id,p.Remote.sha256,p.Update,dir=>{
+                    ct.ThrowIfCancellationRequested();
+                    Artwork.Validate(dir);ct.ThrowIfCancellationRequested();
+                    if(p.Update) EnsureIdle(p);
+                }).id;
+            }
+            finally {try {File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}}
+        }
+        private void DownloadAll()
+        {
+            if (!ShowPublic || Busy || publicRefresh!=null) return;
+            var items=MissingPublic().ToArray();
+            if (items.Length==0) return;
+            string size=(items.Sum(c=>c.Remote.size)/1048576.0).ToString("N1")+" MiB";
+            string prompt="下载并安装全部缺少的 "+items.Length+" 套公共素材（约 "+size+"）？"+
+                "\n\n包含筛选范围外的素材，跳过本机已有的搭配。取消后会保留已完成的安装。";
+            if (MessageBox.Show(this,prompt,"下载全部公共素材",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+            DownloadMissing(items);
+        }
+        private void DownloadMissing(Card[] items)
+        {
+            Work("正在下载公共素材…",ct=>InstallMissing(items,ct),summary=>{
+                // Re-scan even after cancellation or partial failure so retry only fetches the remainder.
+                Scan(null); Status(summary);
+            });
+        }
+        private string InstallMissing(Card[] items,CancellationToken ct)
+        {
+            int installed=0,failed=0;
+            string reason=null;
+            for (int i=0;i<items.Length && !ct.IsCancellationRequested;i++)
+            {
+                var p=items[i];
+                string position=(i+1)+"/"+items.Length+"  ";
                 try
                 {
-                    Action<int> progress=n=>Report("下载 "+p.Remote.name+"   "+n+"%");
-                    if (fromPrivate) github.Download(p.Remote.id,p.Remote.size,path,progress,ct);
-                    else github.DownloadPublic(p.Remote.id,p.Remote.size,path,progress,ct);
-                    Report("正在检查 SHA-256 和各视角图集…");
-                    return store.Install(path,p.Id,p.Remote.sha256,p.Update,dir=>{
-                        Artwork.Validate(dir);ct.ThrowIfCancellationRequested();
-                        if(p.Update) EnsureIdle(p);
-                    }).id;
+                    Report(position+"正在连接…  "+p.Remote.name,ct);
+                    InstallDownload(p,false,position,ct);
+                    installed++;
                 }
-                finally {try {File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}}
-            },"已安装，点击「应用到桌面」即可使用。",true);
+                catch (Exception e)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    failed++;
+                    if (reason==null) reason=p.Menu.model+" · "+Friendly(e);
+                }
+            }
+            string done="已安装 "+installed+" 套";
+            if (ct.IsCancellationRequested) return "已取消，"+done+"。点「下载全部」继续。";
+            if (failed>0) return done+"，失败 "+failed+" 套。点「下载全部」重试。"+reason;
+            return done+"公共素材，选中后可应用到桌面。";
         }
         private void Uninstall()
         {

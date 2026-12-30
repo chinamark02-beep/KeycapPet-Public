@@ -1,0 +1,148 @@
+"""Build and test KeycapPet Lite with Mint 68 on Windows."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+from src.starter_keyboard import build_starter
+
+ROOT = Path(__file__).resolve().parent
+VERSION = '1.16.1'
+RESVG_URL = 'https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip'
+ZIP_SHA256 = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
+EXE_SHA256 = '8073a55ddd245b317338e6ad6fdbbfc70a0b46976c25c2a16068dc60f2c27d46'
+
+
+def run(*command):
+    subprocess.run([str(arg) for arg in command], check=True)
+
+
+def verify(path, expected):
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f'SHA-256 mismatch for {path.name}. Expected {expected}')
+
+
+def prepare_renderer(work, payload, local):
+    renderer = payload / 'renderer'
+    licenses = renderer / 'licenses'
+    licenses.mkdir(parents=True)
+    for name in ('AUTHORS', 'LICENSE-MIT', 'LICENSE-APACHE', 'SVGTYPES-MIT', 'DEPENDENCY-LICENSES.txt'):
+        shutil.copyfile(ROOT / 'vendor/resvg/licenses' / name, licenses / name)
+
+    exe = renderer / 'resvg.exe'
+    if local is not None:
+        shutil.copyfile(local, exe)
+    else:
+        print('Downloading resvg 0.51.0 for Windows x64...', flush=True)
+        archive = work / 'resvg.zip'
+        with urlopen(RESVG_URL, timeout=60) as response, archive.open('xb') as output:
+            shutil.copyfileobj(response, output)
+        verify(archive, ZIP_SHA256)
+        with ZipFile(archive) as package:
+            # Read only the renderer, regardless of the enclosing folder.
+            member, = [item for item in package.namelist() if Path(item).name == 'resvg.exe']
+            exe.write_bytes(package.read(member))
+    verify(exe, EXE_SHA256)
+    return exe
+
+
+def compile_app(work, payload):
+    # Compile in a fresh directory to keep generated files out of the source tree.
+    for folder in ('native', 'gallery'):
+        target = work / folder
+        target.mkdir()
+        for source in (ROOT / 'src' / folder).glob('*.cs'):
+            shutil.copyfile(source, target / source.name)
+    native = work / 'native'
+    for name in ('build.ps1', 'keyboard.ico', 'paw-poses.png'):
+        shutil.copyfile(ROOT / 'src/native' / name, native / name)
+    powershell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    run(powershell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', native / 'build.ps1')
+    for name in ('KeycapPet.exe', 'KeycapPet.Gallery.exe', 'keyboard.ico'):
+        shutil.copyfile(native / name, payload / name)
+    for name in ('LICENSE', 'README.md', 'THIRD-PARTY.md'):
+        shutil.copyfile(ROOT / name, payload / name)
+
+
+def build_keyboard(work, payload, renderer):
+    board = build_starter(payload / 'assets/keyboards')
+    previews = payload / 'assets/previews'
+    previews.mkdir()
+    run(renderer, '--skip-system-fonts', '--width', 480,
+        board / 'keyboard.svg', previews / f'{board.name}.png')
+
+    # Test SVG before creating the fallback atlases, so failures stay visible.
+    for mode in ('svg', 'png'):
+        if mode == 'png':
+            for svg in board.glob('atlas*.svg'):
+                run(renderer, '--skip-system-fonts', svg, svg.with_suffix('.png'))
+        for gap in ('clear', 'dark'):
+            shot = work / f'{mode}-{gap}.png'
+            run(payload / 'KeycapPet.exe', '--self-test', board, shot, 'color', gap, mode)
+            if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError(f'Invalid Mint 68 self-test image ({mode}, {gap})')
+    print('Mint 68 passed SVG and PNG self-tests with clear and dark gaps.', flush=True)
+
+
+def build_installer(work, payload):
+    scripts = ROOT / 'src/installer'
+    release = work / 'installer'
+    run(sys.executable, '-E', '-B', scripts / 'build.py', '--payload', payload,
+        '--out', release, '--version', VERSION)
+    run(sys.executable, '-E', '-B', scripts / 'verify.py', '--release', release,
+        '--payload', payload)
+    return release / 'KeycapPet-Setup.exe'
+
+
+def publish(source, destination):
+    # Windows rename fails if the target exists. Keep every earlier build intact.
+    candidate = destination
+    number = 1
+    while True:
+        try:
+            return source.rename(candidate)
+        except FileExistsError:
+            number += 1
+            candidate = destination.with_name(f'{destination.stem}-{number}{destination.suffix}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--resvg', type=Path, metavar='EXE',
+                        help='Use a local copy of the official resvg 0.51.0 Windows x64 executable')
+    parser.add_argument('--payload-only', action='store_true',
+                        help='Build the runnable application folder and skip the installer')
+    args = parser.parse_args()
+    if os.name != 'nt' or sys.version_info < (3, 9):
+        parser.error('Building requires Windows and Python 3.9 or newer.')
+    if not args.payload_only and sys.version_info[:2] != (3, 12):
+        parser.error('Use Python 3.12 for the MSI installer or pass --payload-only.')
+
+    output = ROOT / 'artifacts'
+    output.mkdir(exist_ok=True)
+    if output.resolve() != output:
+        parser.error('The artifacts directory must be a local folder inside the project.')
+    with tempfile.TemporaryDirectory(prefix='build-', dir=output) as tmp:
+        work = Path(tmp)
+        payload = work / 'payload'
+        payload.mkdir()
+        renderer = prepare_renderer(work, payload, args.resvg)
+        compile_app(work, payload)
+        build_keyboard(work, payload, renderer)
+        if args.payload_only:
+            result = publish(payload, output / 'payload-Lite')
+        else:
+            setup = build_installer(work, payload)
+            result = publish(setup, output / f'KeycapPet-Setup-{VERSION}-Lite.exe')
+    print('Built', result)
+
+
+if __name__ == '__main__':
+    main()

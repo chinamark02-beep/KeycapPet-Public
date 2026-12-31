@@ -122,6 +122,84 @@ namespace Nut65Desk
                     if(c!=other)Check(!c.Bounds.IntersectsWith(other.Bounds),"header collision "+c.Text+" / "+other.Text);
             }
         }
+        private void CheckPairViews(string shots,int width)
+        {
+            int cols=width==955?2:3;
+            Check(grid.BackColor==Color.White && BackColor==Color.White,"pair gallery background");
+            Check(grid.TileBounds(cols).Y>0 && grid.TileBounds(cols-1).Y==0 &&
+                grid.TileBounds(cols*(cols==2?2:3)-1).Bottom<=grid.Height,"full rows at width "+width);
+            var first=grid.Items.First();
+            var applied=grid.Applied;
+            var favorite=grid.Items.Skip(1).FirstOrDefault();
+            var selected=grid.Current;
+            try
+            {
+                grid.Applied=first.Id;
+                if(favorite!=null)favorites.Add(favorite.Id);
+                var heart=grid.CaptionFor(grid.TileBounds(0),first).Heart;
+                typeof(CardGrid).GetMethod("OnMouseMove",BindingFlags.Instance|BindingFlags.NonPublic)
+                    .Invoke(grid,new object[]{new MouseEventArgs(MouseButtons.None,0,heart.Left+D(16),heart.Top+D(16),0)});
+                ShowcaseTests.Shot(this,shots,"pairs-hover-"+width);
+                filterButton.PerformClick();
+                Check(showFilters && grid.TileBounds(cols*2-1).Bottom<=grid.Height,"filter row clips gallery");
+                ShowcaseTests.Shot(this,shots,"pairs-filters-"+width);
+                rows.PerformClick();filterButton.PerformClick();
+                Check(grid.Compact && !showFilters,"list view toggle");
+                ShowcaseTests.Shot(this,shots,"pairs-list-"+width);
+                filterButton.PerformClick();tiles.PerformClick();filterButton.PerformClick();
+                Check(!grid.Compact && !showFilters,"grid view toggle");
+                grid.Current=grid.Items.Last();grid.Reveal();
+                grid.Refresh();PumpUntil(()=>!rendering);
+                Check(grid.ClientRectangle.Contains(grid.TileBounds(grid.Items.Count-1)),"last pair not fully visible");
+                ShowcaseTests.Shot(this,shots,"pairs-more-"+width);
+            }
+            finally
+            {
+                grid.Applied=applied;
+                if(favorite!=null)favorites.Remove(favorite.Id);
+                grid.Current=selected;grid.Arrange(true);
+            }
+        }
+        private void CheckNarrowLayout(string shots)
+        {
+            // Simulate Windows constraining the client below the preferred minimum on a high-DPI screen.
+            var minimum=MinimumSize;
+            var original=ClientSize;
+            int page=active;
+            try
+            {
+                MinimumSize=Size.Empty;
+                active=PublicPage;flags[0]=true;showFilters=true;
+                foreach(int width in new[]{400,480,519,520,625,730,769,770,800,834,835,894,895,939})
+                {
+                    ClientSize=new Size(D(width),D(395));
+                    Arrange();CheckHeader();
+                    Check(query.Width>=D(96) && grid.Top>=HeaderHeight && grid.Bottom<=ClientSize.Height,
+                        "search or grid clipped at "+width);
+                    var controls=filters.Concat(new[]{models,colors,reset,sort,tiles,rows}).ToList();
+                    foreach(var b in controls)
+                    {
+                        Check(b.Visible && b.Left>=0 && b.Right<=ClientSize.Width && b.Top>=HeaderHeight &&
+                            b.Bottom<grid.Top,"filter clipped at "+width+" "+b.Text);
+                        foreach(var other in controls)
+                            if(other!=b)Check(!b.Bounds.IntersectsWith(other.Bounds),"filters collide at "+width);
+                    }
+                    Check(grid.TileBounds(0).Bottom<=grid.Height && grid.ClientRectangle.Contains(emptyAction.Bounds),
+                        "first row or empty action clipped at "+width);
+                    if(width==400||width==730||width==835)ShowcaseTests.Shot(this,shots,"narrow-"+width);
+                    materialsPage.PerformClick();CheckHeader();
+                    Check(assetQuery.Width>=D(96) && assets.Top>=HeaderHeight,"narrow material search "+width);
+                    if(width==400||width==730)ShowcaseTests.Shot(this,shots,"narrow-materials-"+width);
+                    pairPage.PerformClick();
+                }
+                Console.WriteLine("PASS narrow headers, search, filters and first row from 400 to 939 logical pixels");
+            }
+            finally
+            {
+                active=page;flags[0]=false;showFilters=false;
+                MinimumSize=minimum;ClientSize=original;Arrange();
+            }
+        }
         private void CheckRefreshBar(ShowcaseTests fake,Button button)
         {
             // Keep the reply pending until the UI has displayed indeterminate progress.
@@ -208,11 +286,13 @@ namespace Nut65Desk
                 PumpUntil(()=>!rendering);
                 CheckHeader();
                 ShowcaseTests.Shot(this,shots,"pairs-"+width);
+                CheckPairViews(shots,width);
                 search.Text="Snow";
                 materialsPage.PerformClick();
                 PumpUntil(()=>materialLoad==null && assets.Idle);
                 CheckHeader();
                 Check(onMaterials&&overlay==null&&assets.Visible&&!grid.Visible&&!filterButton.Visible&&
+                    BackColor==PaintKit.Page&&assets.BackColor==PaintKit.Page&&
                     assets.Items.Count==catalog.Length&&fake.requests==0,"offline read-only view");
                 ShowcaseTests.Shot(this,shots,"materials-"+width);
                 categories[1].PerformClick();
@@ -246,6 +326,7 @@ namespace Nut65Desk
                     grid.Current.Id==activeId,"close restores pair list");
                 CheckHeader();
             }
+            CheckNarrowLayout(shots);
             var remote=grid.Items.FirstOrDefault(p=>p.Local==null &&
                 File.Exists(Path.Combine(root,"assets","hd","combinations",p.Id+".png")));
             if(remote!=null)

@@ -170,13 +170,17 @@ namespace Nut65Desk
             // Exercise the actual hit tests without sending commands to the desktop pet.
             var quick=grid.QuickAction;
             var download=grid.Download;
+            var toggle=grid.ToggleFavorite;
             var show=grid.ShowMenu;
+            var applied=grid.Applied;
             var actions=new List<string>();
             try
             {
                 grid.QuickAction=p=>actions.Add("quick "+p.Id);
                 grid.Download=p=>actions.Add("download "+p.Id);
+                grid.ToggleFavorite=p=>actions.Add("favorite "+p.Id);
                 grid.ShowMenu=(p,pt)=>actions.Add("menu "+p.Id);
+                grid.Applied="test-01"; // An applied keyboard can also have an update.
                 foreach(bool compact in new[]{false,true})
                 {
                     SetCompact(compact);
@@ -194,13 +198,26 @@ namespace Nut65Desk
                         Expect(actions.Single()=="quick "+id && overlay==null,"one action per double click");
                         CardMouseDown(center,MouseButtons.Right,1);
                         Expect(actions.Count==2 && actions.Last()=="menu "+id && overlay==null,"right click opens only the card menu");
+                        var caption=grid.CaptionFor(r,p);
+                        var heart=new Point(caption.Heart.Left+D(16),caption.Heart.Top+D(16));
+                        CardMouseDown(heart,MouseButtons.Left,1);
+                        CardMouseDown(heart,MouseButtons.Left,2);
+                        Expect(actions.Count==3 && actions.Last()=="favorite "+id && overlay==null,"favorite target toggles once");
+                        if(id==grid.Applied)
+                        {
+                            Expect(!caption.Current.IsEmpty,"missing current badge");
+                            CardMouseDown(new Point(caption.Current.Left+D(10),caption.Current.Top+D(16)),MouseButtons.Left,1);
+                            Expect(actions.Count==3,"current indicator is not the update button");
+                        }
                         if(p.Local==null || p.Update)
                         {
-                            var icon=new Point(r.Right-D(compact?72:31),compact?center.Y:r.Bottom-D(54));
+                            var icon=new Point(caption.Action.Left+D(13),caption.Action.Top+D(16));
                             CardMouseDown(icon,MouseButtons.Left,1);
                             CardMouseDown(icon,MouseButtons.Left,2);
-                            Expect(actions.Count==3 && actions.Last()=="download "+id && overlay==null,
+                            Expect(actions.Count==4 && actions.Last()=="download "+id && overlay==null,
                                 "download or update icon bypasses preview and never applies");
+                            CardMouseDown(new Point(caption.Action.Left+D(39),icon.Y),MouseButtons.Left,1);
+                            Expect(actions.Count==5 && actions.Last()=="download "+id,"download or update text is clickable");
                         }
                         using(var options=CardMenu(p))
                         {
@@ -215,21 +232,52 @@ namespace Nut65Desk
             finally
             {
                 grid.QuickAction=quick;grid.Download=download;grid.ShowMenu=show;
+                grid.ToggleFavorite=toggle;grid.Applied=applied;
                 SetCompact(false);
             }
-            Console.WriteLine("PASS delayed preview, double click, download/update icons and context actions in both layouts");
+            Console.WriteLine("PASS delayed preview, double click, favorite, update, download and context actions in both layouts");
+        }
+        private void CheckCaptions()
+        {
+            var menu=new KeyboardMenuPath{model=new string('长',80),color=new string('红',80),keycaps=new string('蓝',100)};
+            var test=new Card{Local=new KeyboardPackage{id="long",menu=menu},Update=true};
+            var applied=grid.Applied;
+            try
+            {
+                grid.Applied=test.Id;
+                foreach(bool compact in new[]{true,false})
+                foreach(bool favorite in new[]{true,false})
+                {
+                    SetCompact(compact);
+                    if(favorite)favorites.Add(test.Id);else favorites.Remove(test.Id);
+                    var r=grid.TileBounds(0);
+                    var caption=grid.CaptionFor(r,test);
+                    var parts=new[]{caption.Title,caption.Current,caption.Action,caption.Heart,caption.Description};
+                    for(int i=0;i<parts.Length;i++)
+                    {
+                        Expect(r.Contains(parts[i]) && parts[i].Width>0,"clipped long title or action");
+                        for(int j=0;j<i;j++)Expect(!parts[j].IntersectsWith(parts[i]),"caption overlaps an action");
+                    }
+                    Expect(caption.Current.Width-D(21)>=PaintKit.Measure("使用中",PaintKit.Small) &&
+                        caption.Action.Width-D(27)>=PaintKit.Measure("更新",PaintKit.Small),"clipped badge text");
+                }
+            }
+            finally{favorites.Remove(test.Id);grid.Applied=applied;SetCompact(false);}
         }
         private void CheckSizing()
         {
             Expect(overlay==null && !showFilters && grid.Items.Count==32,"start in the flat gallery");
             Expect(grid.Items.Take(31).Select(c=>c.Menu.model).Distinct().Count()==31,"different models first");
-            foreach(var width in new[]{955,1000,1240,1350})
+            foreach(var width in new[]{955,1000,1040,1100,1240,1350,1420})
             {
                 ClientSize=new Size(D(width),D(590));
                 showFilters=true;
                 Arrange();
-                if(width==955)
-                    Expect(grid.TileBounds(5).Bottom<=grid.Height,"two full rows at minimum size with filters");
+                int columns=width<1040?2:width<1420?3:4;
+                Expect(grid.TileBounds(columns-1).Y==grid.TileBounds(0).Y &&
+                    grid.TileBounds(columns).Y>grid.TileBounds(0).Y,"column count at width "+width);
+                Expect(grid.TileBounds(2*columns-1).Bottom<=grid.Height,"two full rows with filters at width "+width);
+                CheckCaptions();
                 foreach(var b in new[]{sync,filterButton,models,colors,sort})
                 {
                     var needed=TextRenderer.MeasureText(b.Text,b.Font);
@@ -243,7 +291,7 @@ namespace Nut65Desk
                 {
                     foreach(var b in tabs.Concat(new[]{filterButton,sync,more,cancel}))CheckButtonPaint(b,Color.White);
                     foreach(var b in filters.Concat(new[]{models,colors,sort,reset,emptyAction}))
-                        CheckButtonPaint(b,PaintKit.Page);
+                        CheckButtonPaint(b,Color.White);
                     foreach(var b in new[]{tiles,rows})CheckButtonPaint(b,PaintKit.Hex(0xe9ebf2));
                 }
                 var selected=grid.Items.Single(c=>c.Id=="test-01");

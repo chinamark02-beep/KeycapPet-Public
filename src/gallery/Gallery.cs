@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("KeycapPet 素材库")]
-[assembly: AssemblyVersion("1.18.0.0")]
+[assembly: AssemblyVersion("1.19.0.0")]
 
 namespace Nut65Desk
 {
@@ -100,7 +100,7 @@ namespace Nut65Desk
             if (File.Exists(likes)) foreach (var s in File.ReadAllLines(likes)) favorites.Add(s);
             AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
             using(var g=CreateGraphics()) scale=g.DpiX/96f;
-            Font=PaintKit.Normal; ForeColor=PaintKit.Ink; BackColor=PaintKit.Page;
+            Font=PaintKit.Normal; ForeColor=PaintKit.Ink; BackColor=Color.White;
             Text="KeycapPet  ·  素材库"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             // CreateGraphics above has already created the handle, so CenterScreen would leave Windows' cascade position.
             StartPosition=FormStartPosition.Manual;
@@ -110,10 +110,11 @@ namespace Nut65Desk
             Location=new Point(screen.Left+Math.Max(0,(screen.Width-Width)/2),
                 screen.Top+Math.Max(0,(screen.Height-Height)/2));
             note.ForeColor=PaintKit.Dim;
-            sync=PaintKit.Button("刷新",delegate {Reload();},Glyph.Refresh);
-            more=PaintKit.Button("",delegate {menu.Show(more,new Point(more.Width,more.Height+D(6)),ToolStripDropDownDirection.BelowLeft);},Glyph.More);
+            sync=PaintKit.Button("刷新",delegate {Reload();},Glyph.Refresh,Style.Toolbar);
+            more=PaintKit.Button("",delegate {menu.Show(more,new Point(more.Width,more.Height+D(6)),ToolStripDropDownDirection.BelowLeft);},Glyph.More,Style.Toolbar);
             Hint(more,"更多操作 · 下载全部、导入 ZIP、素材来源");
-            filterButton=PaintKit.Button("筛选",delegate {showFilters=!showFilters;Arrange();},Glyph.Sliders);
+            filterButton=PaintKit.Button("筛选",delegate {showFilters=!showFilters;Arrange();},Glyph.Sliders,Style.Toolbar);
+            Hint(filterButton,"筛选搭配");
             menu.Items.AddRange(new ToolStripItem[]{downloadAll,import,new ToolStripSeparator(),openPublic,openPrivate,connect});
             downloadAll.Click+=delegate {DownloadAll();};
             import.Click+=delegate {Import();};
@@ -123,9 +124,11 @@ namespace Nut65Desk
             cancel=PaintKit.Button("取消",delegate {
                 if (operation==null) return;
                 cancel.Enabled=false;operation.Cancel();Status("正在取消…");
-            },Glyph.Close);
+            },Glyph.Close,Style.Toolbar);
+            Hint(cancel,"取消操作");
             reset=PaintKit.Button("重置",delegate {ClearSearch();Filter(true);},Glyph.None,Style.Quiet);
             sort=PaintKit.Button(sorts[0],delegate {ChooseOrder();},Glyph.Sort,Style.Quiet);
+            Hint(sort,"选择排序");
             models=PaintKit.Button("全部型号",delegate {ChooseModel();},Glyph.Keyboard,Style.Choice);
             colors=PaintKit.Button("全部配色",delegate {ChooseFinish();},Glyph.Palette,Style.Choice);
             ((GalleryButton)models).Chevron=((GalleryButton)sort).Chevron=((GalleryButton)colors).Chevron=true;
@@ -137,7 +140,7 @@ namespace Nut65Desk
                 if(HasFilters){ClearSearch();Filter(true);}else ResetFilters();
             },Glyph.None,Style.Soft);
             search.AccessibleName="搜索型号、配色或键帽";
-            query=new SearchBox(search,scale);
+            query=new SearchBox(search,scale){Borderless=true};
             search.TextChanged+=delegate {if(!modifying)Filter(true);};
             grid.ScaleFactor=scale;
             grid.ImageFor=Thumbnail;grid.SelectCard=SelectItem;grid.ToggleFavorite=Toggle;grid.Favorite=IsFavorite;
@@ -243,16 +246,28 @@ namespace Nut65Desk
             Choices(colors,options,Math.Max(0,Array.IndexOf(options,finish)),i=>{finish=i==0?"":options[i];Filter(true);});
         }
 
-        private int HeaderHeight {get{return D(ClientSize.Height<D(680)?68:78);}}
+        // Windows may constrain the initial window below its preferred minimum at high DPI.
+        private bool WrapHeader {get{return ClientSize.Width<D(onMaterials?770:895);}}
+        private int SidePadding {get{return D(ClientSize.Width<D(520)?12:ClientSize.Width<D(1100)?20:30);}}
+        private int NavigationHeight {get{return D(WrapHeader?56:ClientSize.Height<D(680)?68:78);}}
+        private int TabTop {get{return WrapHeader?NavigationHeight:0;}}
+        private int HeaderHeight {get{return WrapHeader?NavigationHeight+D(46):NavigationHeight;}}
+        private void ArrangeSearch(SearchBox box,int left,int neighbor,int spacing,int btn)
+        {
+            int right=WrapHeader?ClientSize.Width-SidePadding:neighbor-D(12);
+            int size=Math.Max(1,Math.Min(D(335),right-left-D(WrapHeader?8:spacing)));
+            int y=WrapHeader?HeaderHeight-D(45):(NavigationHeight-btn)/2;
+            box.SetBounds(right-size,y,size,btn);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             if(scale==0)return;
             var g=e.Graphics;
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            int h=HeaderHeight,x=D(ClientSize.Width<D(1100)?20:30),y=(h-D(34))/2;
+            int h=HeaderHeight,x=SidePadding,y=(NavigationHeight-D(34))/2;
             g.FillRectangle(Brushes.White,0,0,ClientSize.Width,h);
-            using(var pen=new Pen(PaintKit.Edge))g.DrawLine(pen,0,h-1,ClientSize.Width,h-1);
+            if(onMaterials)using(var pen=new Pen(PaintKit.Edge))g.DrawLine(pen,0,h-1,ClientSize.Width,h-1);
             PaintKit.Box(g,new Rectangle(x,y+D(3),D(34),D(32)),D(10),PaintKit.Deep,Color.Transparent);
             PaintKit.Box(g,new Rectangle(x+D(1),y,D(32),D(31)),D(9),PaintKit.Accent,Color.Transparent);
             PaintKit.Icon(g,Glyph.Paw,x+D(6),y+D(4),D(22),Color.White,true);
@@ -269,37 +284,39 @@ namespace Nut65Desk
             try
             {
                 int w=ClientSize.Width,h=ClientSize.Height;
-                bool small=w<D(1100),low=h<D(680);
-                int head=HeaderHeight,pad=D(small?20:30),btn=D(38),y=(head-btn)/2;
+                bool small=w<D(1100),low=h<D(680),icons=w<D(520);
+                int head=HeaderHeight,pad=SidePadding,btn=D(38),y=(NavigationHeight-btn)/2;
                 int right=w-pad;
                 bool status=!onMaterials&&!Busy&&note.Text.Length>0;
                 note.Visible=status;
                 note.SetBounds(pad,h-D(42),w-2*pad,D(35));
                 int bottom=h-(status?D(48):0);
                 bool pairing=!onMaterials;
+                BackColor=pairing?Color.White:PaintKit.Page;
                 foreach(Control c in new Control[]{more,filterButton,query,grid})c.Visible=pairing;
                 sync.Visible=pairing&&!Busy;
                 cancel.Visible=Busy;
                 int left=ArrangePages(pad,head,right,y,btn,small);
+                if(WrapHeader)left=pad;
                 for(int i=0;i<tabs.Count;i++)
                 {
                     var tab=tabs[i];
                     tab.Text=i==0&&active>=PublicPage?pages[active]:pages[i];
                     tab.Visible=pairing;
                     int size=D(i==0&&active>=PublicPage?99:i==1?82:64);
-                    tab.SetBounds(left,0,size,head-D(1));left+=size+D(small?2:9);
+                    tab.SetBounds(left,TabTop,size,head-TabTop-D(1));left+=size+D(small?2:9);
                 }
                 more.SetBounds(createButton.Left-D(10)-btn,y,btn,btn);
-                sync.SetBounds(more.Left-D(93),y,D(83),btn);
+                int syncWidth=icons?btn:D(83);
+                sync.SetBounds(more.Left-D(10)-syncWidth,y,syncWidth,btn);
                 cancel.Bounds=sync.Bounds;
                 int n=(board!=""?1:0)+(finish!=""?1:0)+flags.Count(b=>b);
                 filterButton.Text=n>0?"筛选 "+n:"筛选";
                 PaintKit.On(filterButton,showFilters||n>0);
-                int filterWidth=D(n>0?96:83);
+                int filterWidth=icons?btn:D(n>0?96:83);
                 filterButton.SetBounds(sync.Left-D(10)-filterWidth,y,filterWidth,btn);
-                int searchWidth=Math.Max(D(60),Math.Min(D(335),filterButton.Left-left-D(small?20:29)));
-                query.SetBounds(filterButton.Left-D(12)-searchWidth,y,searchWidth,btn);
-                y=head+D(low?16:23);
+                if(pairing)ArrangeSearch(query,left,filterButton.Left,small?8:17,btn);
+                y=head+D(WrapHeader?10:low?16:23);
                 foreach(Control c in new Control[]{models,colors,sort,rows,tiles})c.Visible=showFilters&&pairing;
                 foreach(var b in filters)b.Visible=showFilters&&pairing;
                 reset.Visible=showFilters&&pairing&&HasFilters;
@@ -307,22 +324,26 @@ namespace Nut65Desk
                 {
                     rows.SetBounds(right-D(36),y+D(2),D(33),D(30));
                     tiles.SetBounds(rows.Left-D(35),rows.Top,D(33),D(30));
-                    sort.SetBounds(tiles.Left-D(134),y-D(1),D(120),D(36));
-                    int space=(sort.Left-pad-D(338))/2;
+                    bool wrapFilters=w<D(835);
+                    int sortWidth=D(icons?36:120);
+                    sort.SetBounds(tiles.Left-D(14)-sortWidth,y-D(1),sortWidth,D(36));
+                    int space=(sort.Left-pad-D(wrapFilters?22:338))/2;
                     models.SetBounds(pad,y,Math.Min(space,Math.Max(D(132),PaintKit.Measure(models.Text,models.Font)+D(67))),D(35));
                     colors.SetBounds(models.Right+D(8),y,Math.Min(space,Math.Max(D(132),PaintKit.Measure(colors.Text,colors.Font)+D(67))),D(35));
                     left=colors.Right+D(8);
+                    if(wrapFilters){left=pad;y=colors.Bottom+D(8);}
                     for(int i=0;i<filters.Count;i++)
                     {
                         filters[i].SetBounds(left,y,D(i==0?65:76),D(35));
                         left=filters[i].Right+D(8);
                     }
                     reset.SetBounds(left,y,D(53),D(35));
-                    y=colors.Bottom+D(low?13:19);
+                    y=reset.Bottom+D(WrapHeader?10:low?13:19);
                 }
+                if(!showFilters&&!WrapHeader)y+=D(9);
                 grid.NoticeHeight=h-bottom;
                 grid.SetBounds(pad,y,w-pad*2+D(12),Math.Max(D(80),bottom-y-D(13)));
-                emptyAction.SetBounds((grid.Width-D(148))/2,Math.Max(D(28),grid.Height/2-D(82))+D(116),D(148),D(37));
+                emptyAction.SetBounds((grid.Width-D(148))/2,grid.EmptyTextTop+D(42),D(148),D(37));
                 if(onMaterials)ArrangeShowcase(pad,head,bottom,btn,w,small);
                 transfer.SetBounds(0,head-D(4),w,D(4));
                 RefreshProgress();

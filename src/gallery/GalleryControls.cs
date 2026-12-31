@@ -16,9 +16,10 @@ namespace Nut65Desk
         internal float ScaleFactor=1;
         internal bool Compact,Busy;
         internal int NoticeHeight;
-        private int cols=1,gap,offset,overflow,hover=-1,drag=-1;
-        protected int width,height,top;
-        protected virtual int CaptionHeight {get{return D(80);}}
+        internal int EmptyTextTop {get{return Height<D(182)?Math.Max(0,(Height-D(80))/2):Math.Max(D(28),Height/2-D(82))+D(74);}}
+        private int offset,overflow,hover=-1,drag=-1;
+        protected int cols=1,gap,rowGap,width,height,top;
+        protected abstract int CaptionHeight {get;}
         protected int D(double v){return (int)Math.Round(v*ScaleFactor);}
         protected TileGrid()
         {
@@ -29,8 +30,24 @@ namespace Nut65Desk
         internal void Arrange(bool reset)
         {
             int room=Math.Max(1,Width-D(12));
-            gap=D(Compact?10:18);
-            cols=Compact?1:Math.Max(1,(room+gap)/D(277));
+            if(Compact)
+            {
+                cols=1;gap=rowGap=D(10);
+                width=room;top=height=D(85);
+            }
+            else
+            {
+                ArrangeTiles(room);
+                height=top+CaptionHeight;
+            }
+            overflow=Math.Max(0,((Items.Count+cols-1)/cols)*(height+rowGap)-rowGap-Height);
+            SetOffset(reset?0:offset);
+            hover=-1;Invalidate();
+        }
+        protected virtual void ArrangeTiles(int room)
+        {
+            gap=rowGap=D(18);
+            cols=Math.Max(1,(room+gap)/D(277));
             width=Math.Max(1,(room+gap)/cols-gap);
             top=Math.Min(D(205),Math.Max(D(130),(int)(width*.56)));
             // Avoid showing a chopped-off title when a slightly tighter thumbnail fits a whole row.
@@ -40,10 +57,6 @@ namespace Nut65Desk
                 int fit=roomY/rows-gap-CaptionHeight;
                 if(fit>=Math.Max(D(120),top*.75))top=Math.Min(top,fit);
             }
-            height=Compact?D(85):top+CaptionHeight;
-            overflow=Math.Max(0,((Items.Count+cols-1)/cols)*(height+gap)-gap-Height);
-            SetOffset(reset?0:offset);
-            hover=-1;Invalidate();
         }
         protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);Arrange(false);}
         private void SetOffset(int y)
@@ -65,12 +78,12 @@ namespace Nut65Desk
         }
         internal Rectangle TileBounds(int i)
         {
-            return new Rectangle((i%cols)*(width+gap),i/cols*(height+gap)-offset,width,height);
+            return new Rectangle((i%cols)*(width+gap),i/cols*(height+rowGap)-offset,width,height);
         }
         private int Hit(Point pt)
         {
-            if(pt.X<0||pt.Y<0||width<1||height<1)return -1;
-            int col=pt.X/(width+gap),row=(pt.Y+offset)/(height+gap),i=row*cols+col;
+            if(!ClientRectangle.Contains(pt)||width<1||height<1)return -1;
+            int col=pt.X/(width+gap),row=(pt.Y+offset)/(height+rowGap),i=row*cols+col;
             return col<cols && i<Items.Count && TileBounds(i).Contains(pt)?i:-1;
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -133,7 +146,7 @@ namespace Nut65Desk
             }
             if(e.KeyCode==Keys.Enter){SelectCard(Current);e.Handled=true;return;}
             if(e.KeyCode==Keys.Space){Space(Current);e.Handled=true;return;}
-            int page=Math.Max(1,Height/(height+gap))*cols;
+            int page=Math.Max(1,Height/(height+rowGap))*cols;
             int next;
             switch(e.KeyCode){
                 case Keys.Home:next=0;break;
@@ -154,13 +167,16 @@ namespace Nut65Desk
             if(width<2||top<2)return;
             if(Items.Count==0)
             {
-                int x=Width/2,y=Math.Max(D(28),Height/2-D(82));
-                PaintKit.Box(g,new Rectangle(x-D(31),y,D(62),D(62)),D(20),PaintKit.Tint,Color.Transparent);
-                PaintKit.Icon(g,Glyph.Keyboard,x-D(17),y+D(14),D(34),PaintKit.Accent);
-                PaintKit.Center(g,EmptyMessage??"没有匹配的素材",new Rectangle(0,y+D(74),Width,D(30)),PaintKit.Strong,PaintKit.Dim);
+                if(Height>=D(182))
+                {
+                    int x=Width/2,y=EmptyTextTop-D(74);
+                    PaintKit.Box(g,new Rectangle(x-D(31),y,D(62),D(62)),D(20),PaintKit.Tint,Color.Transparent);
+                    PaintKit.Icon(g,Glyph.Keyboard,x-D(17),y+D(14),D(34),PaintKit.Accent);
+                }
+                PaintKit.Center(g,EmptyMessage??"没有匹配的素材",new Rectangle(0,EmptyTextTop,Width,D(30)),PaintKit.Strong,PaintKit.Dim);
                 return;
             }
-            for(int i=offset/(height+gap)*cols;i<Items.Count;i++)
+            for(int i=offset/(height+rowGap)*cols;i<Items.Count;i++)
             {
                 Rectangle r=TileBounds(i);
                 if(r.Top>=Height)break;
@@ -182,6 +198,7 @@ namespace Nut65Desk
         private Card pending;
         internal CardGrid()
         {
+            BackColor=Color.White;
             AccessibleDescription="单击预览，双击应用或下载，右键管理搭配";
             clickDelay.Tick+=delegate {
                 var card=pending;
@@ -199,27 +216,82 @@ namespace Nut65Desk
         {
             Current=item;Invalidate();ShowMenu(item,pt);
         }
-        private Rectangle FavoriteBounds(Rectangle r)
+        protected override int CaptionHeight {get{return D(58);}}
+        protected override void ArrangeTiles(int room)
         {
-            return new Rectangle(r.Right-D(42),r.Y+(Compact?(height-D(32))/2:D(8)),D(32),D(32));
+            gap=D(48);
+            cols=Math.Max(1,(room+gap)/D(348));
+            width=Math.Max(1,(room+gap)/cols-gap);
+            rowGap=D(36);
+            top=(int)Math.Round(width*.461);
+            // Keep captions on screen and avoid resizing the photos when a temporary notice appears.
+            int area=Height+NoticeHeight;
+            int rows=(int)Math.Round((area+rowGap)/(double)(top+CaptionHeight+rowGap));
+            if(rows<2)
+            {
+                top=Math.Min(top,Math.Max(D(64),area-CaptionHeight));
+                return;
+            }
+            int space=(area-rows*(top+CaptionHeight))/(rows-1);
+            int chosen=Math.Max(D(25),Math.Min(D(50),space));
+            int fit=(area-chosen*(rows-1))/rows-CaptionHeight;
+            if(fit>=top*.68 && fit<=top*1.20){top=fit;rowGap=chosen;}
         }
-        private Rectangle ActionBounds(Rectangle r,bool cloud)
+        private int ListPhotoWidth {get{return D(width<D(500)?85:135);}}
+        internal struct Caption
         {
-            int w=D(cloud?72:34),h=D(30);
-            return new Rectangle(r.Right-w-D(Compact?55:14),Compact?r.Top+(height-h)/2:r.Top+top+D(10),w,h);
+            internal Rectangle Title,Description,Current,Action,Heart;
+            internal Font Font;
+        }
+        // The same rectangles drive painting and hit testing, including for long catalog names.
+        internal Caption CaptionFor(Rectangle r,Card p)
+        {
+            var c=new Caption();
+            int y=Compact?r.Top+(height-D(48))/2:r.Top+top+D(5);
+            int current=p.Local!=null && p.Id==Applied?D(68):0;
+            int action=p.Local==null||p.Update?D(61):0;
+            int badges=current+action;
+            int heart=D(32);
+            int x=Compact?r.Left+ListPhotoWidth+D(23):r.Left;
+            int right=r.Right-D(Compact?14:4);
+            int space=right-x-badges-heart-D(10);
+            c.Font=PaintKit.Model;
+            int measured=PaintKit.Measure(p.Menu.model,c.Font);
+            if(measured>space)
+            {
+                c.Font=PaintKit.Strong;
+                measured=PaintKit.Measure(p.Menu.model,c.Font);
+            }
+            int title=Math.Max(1,Math.Min(measured,space));
+            if(!Compact)
+            {
+                // Keep the title steady when hovering. Only a saved favorite affects centering.
+                int group=title+(badges==0?0:D(7)+badges)+(Favorite(p)?heart:0);
+                x+=Math.Min((width-group)/2,space-title+D(4));
+            }
+            c.Title=new Rectangle(x,y,title,D(24));
+            c.Description=new Rectangle(Compact?x:r.Left,y+D(25),Compact?right-x:width,D(21));
+            int sx=Compact?right-badges:c.Title.Right+D(10);
+            int sy=y-D(4),targetHeight=c.Description.Top-sy;
+            if(current>0)c.Current=new Rectangle(sx,sy,current,targetHeight);
+            if(action>0)c.Action=new Rectangle(sx+current,sy,action,targetHeight);
+            int hx=Compact?sx-heart-D(4):badges==0?c.Title.Right+D(3):sx+badges;
+            c.Heart=new Rectangle(hx,sy,heart,targetHeight);
+            return c;
         }
         protected override void Space(Card item){ToggleFavorite(item);}
         protected override void ActivateItem(int i,Point point,int clicks)
         {
             Card p=Items[i],previous=pending;
             CancelClick();
-            if(FavoriteBounds(TileBounds(i)).Contains(point))
+            var caption=CaptionFor(TileBounds(i),p);
+            if(caption.Heart.Contains(point))
             {
                 if(clicks==1)ToggleFavorite(p);
                 return;
             }
             Current=p;Invalidate();
-            if((p.Local==null||p.Update) && ActionBounds(TileBounds(i),p.Local==null).Contains(point))
+            if(caption.Action.Contains(point))
             {
                 if(clicks==1&&!Busy)Download(p);
                 return;
@@ -236,53 +308,37 @@ namespace Nut65Desk
         }
         protected override void PaintTile(Graphics g,Rectangle r,Card p,bool selected,bool hot)
         {
-            bool applied=p.Local!=null && p.Id==Applied;
-            float inset=ScaleFactor*(applied?1.6f:1f);
-            var area=new RectangleF(r.X+inset,r.Y+inset,width-2*inset,height-2*inset);
             var image=ImageFor(p);
-            using(var path=PaintKit.Path(area,D(13)))
-            {
-                g.FillPath(Brushes.White,path);
-                var clip=g.Save();g.SetClip(path,CombineMode.Intersect);
-                var stage=Compact?new Rectangle(r.Left,r.Top,D(135),height):new Rectangle(r.Left,r.Top,width,top);
-                PaintKit.Stage(g,stage,image,false);
-                var photo=stage;
-                photo.Inflate(-D(Compact?9:17),-D(Compact?8:13));
-                if(!Compact){photo.Y+=D(14);photo.Height-=D(14);}
-                if(image!=null)PaintKit.Fit(g,image,photo);
-                else PaintKit.Icon(g,Glyph.Keyboard,photo.X+photo.Width/2-D(15),photo.Y+photo.Height/2-D(15),D(30),PaintKit.Muted);
-                g.Restore(clip);
-                var edge=applied?PaintKit.Accent:selected||hot?PaintKit.Hex(0xaaa2e6):
-                    p.Local==null?PaintKit.Hex(0xb9b5da):PaintKit.Edge;
-                using(var pen=new Pen(edge,ScaleFactor*(applied?3:selected?2:1)))
-                {
-                    if(p.Local==null)pen.DashPattern=new[]{5f,4f};
-                    g.DrawPath(pen,path);
-                }
-            }
+            var photo=Compact?new Rectangle(r.Left+D(5),r.Top+D(8),ListPhotoWidth,height-D(16))
+                             :new Rectangle(r.Left+D(2),r.Top+D(2),width-D(4),top-D(12));
+            if(!Compact && photo.Width>photo.Height*2.46f)
+                photo.Inflate(-(int)(photo.Width-photo.Height*2.46f)/2,0);
+            if(hot){photo.Inflate(D(2),D(1));photo.Offset(0,-D(2));}
+            if(image!=null)PaintKit.Fit(g,image,photo);
+            else PaintKit.Icon(g,Glyph.Keyboard,photo.X+photo.Width/2-D(15),photo.Y+photo.Height/2-D(15),D(30),PaintKit.Muted);
+
+            var c=CaptionFor(r,p);
+            PaintKit.Line(g,p.Menu.model,c.Title,c.Font,selected||hot?PaintKit.Deep:PaintKit.Ink);
+            if(Compact)PaintKit.Line(g,p.Description,c.Description,PaintKit.Normal,PaintKit.Dim);
+            else PaintKit.Center(g,p.Description,c.Description,PaintKit.Normal,PaintKit.Dim);
             bool fav=Favorite(p);
-            var heart=FavoriteBounds(r);
-            if(!Compact||fav||hot)PaintKit.Box(g,Rectangle.Inflate(heart,-D(2),-D(2)),D(14),
-                Color.FromArgb(fav||hot?225:157,Color.White),Color.Transparent);
-            PaintKit.Icon(g,Glyph.Heart,heart.X+D(7),heart.Y+D(7),D(18),fav?PaintKit.Pink:PaintKit.Muted,fav);
-            var action=ActionBounds(r,p.Local==null);
-            bool hasAction=p.Local==null||p.Update;
-            if(hasAction)
+            if(fav||hot||selected)
+                PaintKit.Icon(g,Glyph.Heart,c.Heart.Left+D(7),c.Heart.Top+D(7),D(18),fav?PaintKit.Pink:PaintKit.Muted,fav);
+            if(!c.Current.IsEmpty)
             {
-                var ink=Busy?PaintKit.Muted:PaintKit.Deep;
-                PaintKit.Box(g,action,action.Height/2f,hot&&!Busy?PaintKit.Hex(0xe4dfff):PaintKit.Hex(0xf0edff),Color.Transparent);
-                if(p.Local==null)
-                {
-                    PaintKit.Icon(g,Glyph.CloudDownload,action.Left+D(10),action.Top+D(5),D(20),ink);
-                    PaintKit.Center(g,"云端",new Rectangle(action.Left+D(32),action.Top,D(30),action.Height),PaintKit.Small,ink);
-                }
-                else PaintKit.Icon(g,Glyph.Refresh,action.Left+D(8),action.Top+D(6),D(18),ink);
+                int cx=c.Current.Left+D(10),cy=c.Title.Top+c.Title.Height/2;
+                using(var tint=new SolidBrush(PaintKit.Tint))g.FillEllipse(tint,cx-D(7),cy-D(7),D(14),D(14));
+                using(var dot=new SolidBrush(PaintKit.Accent))g.FillEllipse(dot,cx-D(3.5),cy-D(3.5),D(7),D(7));
+                var label=new Rectangle(c.Current.Left+D(21),c.Title.Top,c.Current.Width-D(21),c.Title.Height);
+                PaintKit.Line(g,"使用中",label,PaintKit.Small,PaintKit.Deep);
             }
-            int x=r.Left+D(Compact?154:17),y=Compact?r.Top+(height-D(53))/2:r.Top+top+D(11);
-            int right=hasAction?action.Left-D(8):Compact?heart.Left-D(8):r.Right-D(16);
-            var title=PaintKit.Measure(p.Menu.model,PaintKit.Model)>right-x?PaintKit.Strong:PaintKit.Model;
-            PaintKit.Line(g,p.Menu.model,new Rectangle(x,y,right-x,D(28)),title,PaintKit.Ink);
-            PaintKit.Line(g,p.Description,new Rectangle(x,y+D(30),(Compact?right:r.Right-D(12))-x,D(23)),PaintKit.Normal,PaintKit.Dim);
+            if(!c.Action.IsEmpty)
+            {
+                var color=Busy?PaintKit.Muted:PaintKit.Deep;
+                PaintKit.Icon(g,p.Update?Glyph.Refresh:Glyph.CloudDownload,c.Action.Left+D(3),c.Action.Top+D(6),D(20),color);
+                var label=new Rectangle(c.Action.Left+D(27),c.Title.Top,c.Action.Width-D(27),c.Title.Height);
+                PaintKit.Line(g,p.Update?"更新":"云端",label,PaintKit.Small,color);
+            }
         }
     }
 }

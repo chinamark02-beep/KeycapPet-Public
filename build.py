@@ -15,9 +15,9 @@ from zipfile import ZipFile
 from src.starter_keyboard import build_starter
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.18.0'
-HD_PREVIEW_SHA256 = 'f5baae1eaf05148bddf6d60d45a1b4ba460725a4e5fe9a9ea43abbe3454e5e89'
-PREVIEW_SHA256 = 'e5ce1be158816fb014c0c826a707442e4b46d395534e96f699d4310c78236cc3'
+VERSION = '1.19.0'
+HD_PREVIEW_SHA256 = '496f15c1d8385ed83d256c66430b408d2550218ec85bd3d6ce46bf035cf79fca'
+PREVIEW_SHA256 = 'd240356c83b3e66483fd163c41ad005ce2024179753777877f6c7584b1dbb346'
 # Only ship reviewed files. Exclude edits, local test data and npm dependencies.
 CREATION_FILES = (
     'CREATE.md',

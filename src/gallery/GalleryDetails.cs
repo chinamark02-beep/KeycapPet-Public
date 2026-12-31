@@ -9,6 +9,7 @@ namespace Nut65Desk
     {
         private readonly TextBox input;
         internal string Hint="搜索键盘、配色或键帽";
+        internal bool Borderless;
         private readonly float scale;
         private int D(int n){return (int)Math.Round(n*scale);}
         internal SearchBox(TextBox editor,float factor)
@@ -41,7 +42,8 @@ namespace Nut65Desk
         protected override void OnPaint(PaintEventArgs e)
         {
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-            PaintKit.Box(g,new RectangleF(1,1,Width-2,Height-2),D(10),PaintKit.Page,input.Focused?PaintKit.Accent:PaintKit.Edge,scale);
+            var edge=input.Focused?PaintKit.Accent:Borderless?Color.Transparent:PaintKit.Edge;
+            PaintKit.Box(g,new RectangleF(1,1,Width-2,Height-2),D(10),PaintKit.Page,edge,scale);
             PaintKit.Icon(g,Glyph.Search,D(12),(Height-D(18))/2,D(18),PaintKit.Dim);
             if(!input.Focused&&input.TextLength==0){
                 bool shortcut=Width>D(290);

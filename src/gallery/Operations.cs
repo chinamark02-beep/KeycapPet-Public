@@ -24,7 +24,7 @@ namespace Nut65Desk
         private void ClearImages()
         {
             waiting.Clear();
-            foreach (var image in thumbs.Values) if (image!=null) image.Dispose();
+            foreach (var image in thumbs.Values) PaintKit.DisposeThumbnail(image);
             thumbs.Clear();
         }
         // Keep completed images across local rescans and remote catalog updates.
@@ -41,7 +41,7 @@ namespace Nut65Desk
                 var old=entry.Key;
                 if(current.TryGetValue(old.Id,out next) && old.SamePreview(next))
                     thumbs.Add(next,entry.Value);
-                else entry.Value.Dispose();
+                else PaintKit.DisposeThumbnail(entry.Value);
             }
         }
         private Bitmap Thumbnail(Card p)
@@ -69,12 +69,12 @@ namespace Nut65Desk
                     if (thumbs.Count>=80)
                     {
                         var expired=thumbs.Keys.First();
-                        if (thumbs[expired]!=null) thumbs[expired].Dispose();
+                        PaintKit.DisposeThumbnail(thumbs[expired]);
                         thumbs.Remove(expired);
                     }
                     thumbs.Add(p,image);
                     int index=grid.Items.IndexOf(p);
-                    if(index>=0)grid.Invalidate(grid.TileBounds(index));
+                    if(index>=0)grid.Invalidate(Rectangle.Inflate(grid.TileBounds(index),D(18),D(8)));
                 }
             }
             finally { rendering=false; }

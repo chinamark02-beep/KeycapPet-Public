@@ -188,16 +188,15 @@ namespace Nut65Desk
         }
         private void ArrangeShowcase(int pad,int head,int bottom,int btn,int w,bool small)
         {
-            int x=materialsPage.Right+D(small?16:25),y=(head-btn)/2;
+            int x=WrapHeader?pad:materialsPage.Right+D(small?16:25),y=(NavigationHeight-btn)/2;
             for(int i=0;i<categories.Count;i++)
             {
                 var b=categories[i];
-                b.SetBounds(x,0,D(i==0?64:i==1?111:87),head-D(1));x=b.Right+D(small?2:9);
+                b.SetBounds(x,TabTop,D(i==0?64:i==1?111:87),head-TabTop-D(1));x=b.Right+D(small?2:9);
             }
             refreshMaterials.SetBounds(createButton.Left-D(93),y,D(83),btn);
             if(Busy)cancel.Bounds=refreshMaterials.Bounds;
-            int size=Math.Max(D(60),Math.Min(D(335),refreshMaterials.Left-x-D(29)));
-            assetQuery.SetBounds(refreshMaterials.Left-D(12)-size,y,size,btn);
+            ArrangeSearch(assetQuery,x,refreshMaterials.Left,17,btn);
             int top=head+D(ClientSize.Height<D(680)?16:23);
             libraryNotice.SetBounds(pad,bottom-D(42),w-2*pad,D(35));
             if(libraryNotice.Visible)bottom-=D(45);

@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("键盘桌宠")]
 [assembly: AssemblyDescription("透明桌面键盘与独立键帽行程动画")]
-[assembly: AssemblyVersion("1.18.0.0")]
+[assembly: AssemblyVersion("1.19.0.0")]
 
 namespace Nut65Desk
 {

@@ -11,7 +11,7 @@ namespace Nut65Desk
         None, Grid, List, Heart, Cloud, CloudDownload, Refresh, Download, Search,
         Close, Down, Sort, Expand, Palette, Paw, Sun, Layers, Desktop, Keyboard, Sliders, Trash, More, Back, Plus, Copy
     }
-    internal enum Style { Outline, Action, Soft, Tab, Choice, Quiet, Segment }
+    internal enum Style { Outline, Action, Soft, Tab, Choice, Quiet, Segment, Toolbar }
 
     internal static class PaintKit
     {
@@ -174,76 +174,70 @@ namespace Nut65Desk
             return new Label { Text=text,Font=font??Normal,ForeColor=Ink,AutoEllipsis=true,
                 TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false,BackColor=Color.Transparent };
         }
-        internal static Color Blend(Color c,Color to,double amount)
-        {
-            return Color.FromArgb((int)(c.R+(to.R-c.R)*amount),(int)(c.G+(to.G-c.G)*amount),(int)(c.B+(to.B-c.B)*amount));
-        }
 
-        // Tint each preview from the keyboard pixels. The off-screen bitmap is small,
-        // and the weak reference lets its tint expire with the thumbnail.
-        private sealed class Swatch
+        // Sample the alpha channel once per thumbnail. A separable blur follows the actual
+        // keyboard silhouette and leaves the transparent corners of angled boards clear.
+        private sealed class Silhouette
         {
-            internal Color Tone;
-            internal Rectangle Content;
-            internal Swatch(Image image)
+            internal readonly Rectangle Content;
+            internal readonly Bitmap Shadow=new Bitmap(108,72);
+            private static readonly int[] kernel={1,4,8,12,8,4,1};
+            internal Silhouette(Image image)
             {
+                var mask=new byte[108,72];
                 using(var sample=new Bitmap(96,60))
                 using(var g=Graphics.FromImage(sample))
                 {
                     g.InterpolationMode=InterpolationMode.HighQualityBilinear;
                     g.DrawImage(image,0,0,96,60);
-                    double red=0,green=0,blue=0,total=0;
                     int l=96,r=0,t=60,b=0;
                     for(int y=0;y<60;y++)for(int x=0;x<96;x++)
                     {
-                        var c=sample.GetPixel(x,y);
-                        if(c.A>=16){l=Math.Min(x,l);r=Math.Max(x+1,r);t=Math.Min(y,t);b=Math.Max(y+1,b);}
-                        if(c.A<156)continue;
-                        double weight=.08+Math.Pow(c.GetSaturation(),2);
-                        red+=c.R*weight;green+=c.G*weight;blue+=c.B*weight;total+=weight;
+                        byte alpha=mask[x+6,y+6]=sample.GetPixel(x,y).A;
+                        if(alpha<16)continue;
+                        l=Math.Min(x,l);r=Math.Max(x+1,r);t=Math.Min(y,t);b=Math.Max(y+1,b);
                     }
-                    Content=l>=r||t>=b?new Rectangle(0,0,image.Width,image.Height):Rectangle.FromLTRB(
-                        Math.Max(0,l-1)*image.Width/96,Math.Max(0,t-1)*image.Height/60,
+                    Content=Rectangle.FromLTRB(Math.Max(0,l-1)*image.Width/96,Math.Max(0,t-1)*image.Height/60,
                         Math.Min(96,r+1)*image.Width/96,Math.Min(60,b+1)*image.Height/60);
-                    Tone=total<1?Dim:Color.FromArgb((int)(red/total),(int)(green/total),(int)(blue/total));
+                    if(Content.Width<=0 || Content.Height<=0)Content=new Rectangle(0,0,image.Width,image.Height);
+                }
+                var blur=new int[108,72];
+                for(int y=6;y<66;y++)for(int x=3;x<105;x++)
+                    for(int k=-3;k<=3;k++)blur[x,y]+=mask[x+k,y]*kernel[k+3];
+                for(int y=3;y<69;y++)for(int x=3;x<105;x++)
+                {
+                    int alpha=0;
+                    for(int k=-3;k<=3;k++)alpha+=blur[x,y+k]*kernel[k+3];
+                    // Kernel weight is 38 per axis. Keep the darkest point at 20% opacity.
+                    Shadow.SetPixel(x,y,Color.FromArgb(alpha/(38*38*5),30,35,54));
                 }
             }
         }
-        private static readonly ConditionalWeakTable<Image,Swatch> tones=new ConditionalWeakTable<Image,Swatch>();
-        internal static Color Tone(Image i)
-        {return i==null?Dim:tones.GetValue(i,x=>new Swatch(x)).Tone;}
-        internal static void Stage(Graphics g,Rectangle r,Image image,bool full)
+        private static readonly ConditionalWeakTable<Image,Silhouette> silhouettes=new ConditionalWeakTable<Image,Silhouette>();
+        internal static void DisposeThumbnail(Image img)
         {
-            if(r.Width<2||r.Height<2)return;
-            var tone=Tone(image);
-            bool light=tone.GetBrightness()>.70;
-            var a=Blend(Hex(0xf8f9fd),tone,light?.23:.044);
-            var z=Blend(Hex(light?0xbcc0d0:0xe8e9f4),tone,light?.29:.14);
-            using(var b=new LinearGradientBrush(r,a,z,75))g.FillRectangle(b,r);
-            if(!full)return;
-            int step=Math.Max(11,r.Width/20);
-            using(var brush=new SolidBrush(Color.FromArgb(22,Ink)))
-                for(int i=r.X+step/2;i<r.Right;i+=step)for(int j=r.Y+step/2;j<r.Bottom;j+=step)
-                    g.FillEllipse(brush,i,j,step*.095f,step*.095f);
+            if(img==null)return;
+            Silhouette cached;
+            if(silhouettes.TryGetValue(img,out cached))
+            {
+                silhouettes.Remove(img);
+                cached.Shadow.Dispose();
+            }
+            img.Dispose();
         }
         internal static void Fit(Graphics g,Image img,Rectangle r)
         {
             if(img==null||r.Width<1||r.Height<1)return;
-            var src=tones.GetValue(img,x=>new Swatch(x)).Content;
+            var cached=silhouettes.GetValue(img,x=>new Silhouette(x));
+            var src=cached.Content;
             float size=Math.Min(r.Width/(float)src.Width,r.Height/(float)src.Height);
             int w=Math.Max(1,(int)(src.Width*size)),h=Math.Max(1,(int)(src.Height*size));
             var dst=new Rectangle(r.X+(r.Width-w)/2,r.Y+(r.Height-h)/2,w,h);
             var state=g.Save();
-            using(var shadow=new GraphicsPath())
-            {
-                shadow.AddEllipse(dst.Left,dst.Bottom-h*.32f,w,Math.Max(1,h*.48f));
-                using(var b=new PathGradientBrush(shadow))
-                {
-                    b.CenterColor=Color.FromArgb(62,24,28,46);
-                    b.SurroundColors=new[]{Color.Transparent};
-                    g.FillPath(b,shadow);
-                }
-            }
+            float zx=size*img.Width/96f,zy=size*img.Height/60f;
+            float drop=Math.Min(8*g.DpiX/96f,h*.055f);
+            g.InterpolationMode=InterpolationMode.Bilinear;
+            g.DrawImage(cached.Shadow,dst.X-src.X*size-6*zx,dst.Y-src.Y*size-6*zy+drop,108*zx,72*zy);
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             using(var paint=new System.Drawing.Imaging.ImageAttributes())
@@ -308,6 +302,11 @@ namespace Nut65Desk
             }
             if(tab && Active)PaintKit.Box(g,new RectangleF(Width*.23f,Height-4*s,Width*.54f,3*s),1.5f*s,PaintKit.Accent,Color.Transparent);
             int icon=Mark==Glyph.None?0:(int)((Mark==Glyph.Plus?21:17)*s);
+            if(icon>0&&Width<=Height&&Text.Length>0)
+            {
+                PaintKit.Icon(g,Mark,(Width-icon)/2f,(Height-icon)/2f,icon,fg);
+                return;
+            }
             int gap=icon==0||Text.Length==0?0:(int)(7*s);
             int right=(int)(5*s),tail=Chevron?(int)(19*s):0;
             var font=Active&&tab?PaintKit.Strong:Font;

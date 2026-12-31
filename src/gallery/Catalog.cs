@@ -34,7 +34,7 @@ namespace Nut65Desk
                     throw new InvalidDataException("素材目录含有重复编号或无效条目。");
                 using (var image = p.Preview()) { }
             }
-            return catalog.items;
+            return catalog.items.Where(p=>!KeyboardLibrary.IsArchived(p.id)).ToArray();
         }
 
         private static bool Text(string s, int n)
@@ -84,7 +84,9 @@ namespace Nut65Desk
     {
         internal KeyboardPackage Local;
         internal Listing Remote;
-        internal bool BuiltIn, Managed, Update;
+        internal bool BuiltIn, Update;
+        private string installedHash;
+        internal bool Managed { get { return installedHash!=null; } }
         internal int Keys;
         internal string Id { get { return Local != null ? Local.id : Remote.id; } }
         internal KeyboardMenuPath Menu { get { return Local != null ? Local.menu : Remote.menu; } }
@@ -102,22 +104,51 @@ namespace Nut65Desk
 
         internal static List<Card> Merge(string builtin, string user, PackageStore store, Listing[] remote)
         {
-            var byId = new Dictionary<string,Card>(StringComparer.OrdinalIgnoreCase);
+            var locals = new List<Card>();
             foreach (var pkg in new KeyboardLibrary(builtin,user).Scan())
             {
                 int n = 0;
                 try { using(var art = new KeyboardArt(pkg.Folder)) n = art.Layout.keys.Length; }
                 catch (Exception) { continue; }
                 bool included = String.Equals(Path.GetDirectoryName(pkg.Folder), builtin, StringComparison.OrdinalIgnoreCase);
-                byId[pkg.id] = new Card { Local=pkg, Keys=n, BuiltIn=included, Managed=!included && store.InstalledHash(pkg.id)!=null };
+                locals.Add(new Card { Local=pkg, Keys=n, BuiltIn=included,
+                    installedHash=included?null:store.InstalledHash(pkg.id) });
+            }
+            return WithListings(locals,remote);
+        }
+
+        internal bool SamePreview(Card next)
+        {
+            if (this==next) return true;
+            if (Local==null) return next.Local==null && Remote.sha256==next.Remote.sha256 && Remote.preview==next.Remote.preview;
+            return next.Local!=null && (BuiltIn && next.BuiltIn || Managed && installedHash==next.installedHash);
+        }
+
+        // A catalog response changes availability, not the files on disk. Keep cards with ongoing image loads.
+        internal static List<Card> WithListings(List<Card> current, Listing[] remote)
+        {
+            var byId = new Dictionary<string,Card>(StringComparer.OrdinalIgnoreCase);
+            var previous = new Dictionary<string,Card>(StringComparer.OrdinalIgnoreCase);
+            foreach(var card in current)
+            {
+                if(card.Local==null) { previous[card.Id]=card; continue; }
+                card.Remote=null;
+                card.Update=false;
+                byId[card.Id]=card;
             }
             foreach (var entry in remote)
             {
                 Card card;
                 if (!byId.TryGetValue(entry.id,out card))
-                    byId.Add(entry.id, card = new Card{ Keys=entry.keys });
+                {
+                    var next=new Card{ Keys=entry.keys, Remote=entry };
+                    if(!previous.TryGetValue(entry.id,out card) || !card.SamePreview(next))
+                        card=next;
+                    card.Keys=entry.keys;
+                    byId.Add(entry.id,card);
+                }
                 card.Remote=entry;
-                card.Update = card.Managed && !String.Equals(store.InstalledHash(entry.id),entry.sha256,StringComparison.OrdinalIgnoreCase);
+                card.Update = card.Managed && !String.Equals(card.installedHash,entry.sha256,StringComparison.OrdinalIgnoreCase);
             }
             return byId.Values.OrderBy(p=>p.Menu.model,StringComparer.CurrentCultureIgnoreCase).ThenBy(p=>p.Description).ToList();
         }

@@ -1,0 +1,6 @@
+{
+  "default": {"base": "#e4f0e9", "ink": "#192c42", "roughness": 0.68},
+  "KeyA": {"base": "#ff8367", "ink": "#40251d", "roughness": 0.54},
+  "KeyF": {"base": "#62caba", "ink": "#14263d", "roughness": 0.58},
+  "KeyV": {"base": "#284c68", "ink": "#f1fffa", "roughness": 0.58}
+}

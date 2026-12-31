@@ -278,6 +278,8 @@ namespace Nut65Desk
                 (prefix != "" && !prefix.Equals(item.id, IgnoreCase)) ||
                 (expectedId != null && !expectedId.Equals(item.id, IgnoreCase)))
                 throw new InvalidDataException("键盘清单、ID、版本或资源不符合要求。请确认下载的键盘与所选项一致。");
+            if (KeyboardLibrary.IsArchived(item.id))
+                throw new InvalidDataException("这套搭配已从素材库移除。请选择其他素材包。");
             var cap = item.capabilities;
             if (cap != null && (!Selection(cap.modes, new[] { "2d", "3d" }) ||
                 (cap.modes != null && (cap.modes.Contains("2d") != item.Has2D ||

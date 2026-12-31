@@ -52,14 +52,13 @@ namespace Nut65Desk
             };
             tokenMode.Checked=source.Repository!="" && source.ClientId=="";
             msg.ForeColor=PaintKit.Dim;Put(msg,24,265,464,65);Instructions();
-            code.ForeColor=PaintKit.Mint;Put(code,24,334,227,41);
+            code.ForeColor=PaintKit.Deep;Put(code,24,334,227,41);
             device=PaintKit.Button("打开 GitHub 设备授权页",delegate {
                 try {Process.Start(new ProcessStartInfo("https://github.com/login/device"){UseShellExecute=true});}
                 catch(Exception){msg.Text="请用浏览器打开 https://github.com/login/device";}
             });
             Put(device,245,335,243,40);device.Visible=false;
-            go=PaintKit.Button("连接并读取目录",delegate {SignIn();});
-            go.BackColor=PaintKit.Mint;go.ForeColor=PaintKit.Page;
+            go=PaintKit.Button("连接并读取目录",delegate {SignIn();},Glyph.None,Style.Action);
             cancel=PaintKit.Button("取消",delegate {Close();});
             forget=PaintKit.Button("断开并清除凭据",delegate {
                 try {source.Forget(); DialogResult=DialogResult.Ignore;}

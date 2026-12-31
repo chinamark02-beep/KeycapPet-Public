@@ -1,0 +1,19 @@
+{
+  "assemblies": [
+    {
+      "id": "tide8-salt",
+      "name": "Tide 8 · 潮汐蓝 · 海盐",
+      "menu": {"model": "Tide 8", "color": "潮汐蓝", "keycaps": "海盐"},
+      "combination": "salt",
+      "keycaps": "Tide8",
+      "keyCount": 8,
+      "layout": "layout.json",
+      "capabilities": {
+        "modes": ["3d"],
+        "views": ["left"],
+        "effects": ["color"],
+        "lighting": ["off"]
+      }
+    }
+  ]
+}

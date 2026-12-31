@@ -225,6 +225,15 @@ namespace Nut65Desk
             }
         }
 
+        internal byte[] ReadMaterialCatalog(CancellationToken ct)
+        {
+            using(var bytes=new MemoryStream())
+            {
+                Transfer(PublicRoot+MaterialCatalog.FileName,null,null,bytes,MaterialCatalog.Limit,true,null,ct,false);
+                return bytes.ToArray();
+            }
+        }
+
         internal void DownloadPublic(string id, long size, string dest, Action<int> progress, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();

@@ -1,5 +1,6 @@
 # Windows PowerShell and .NET Framework 4.8. Uses a generated catalog and an in-memory HTTP handler.
-param([string]$SourceRoot = (Join-Path $PSScriptRoot '..\..'))
+param([string]$SourceRoot = '')
+if (!$SourceRoot) { $SourceRoot = Join-Path $PSScriptRoot '..\..' }
 $ErrorActionPreference = 'Stop'
 $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).ProviderPath
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

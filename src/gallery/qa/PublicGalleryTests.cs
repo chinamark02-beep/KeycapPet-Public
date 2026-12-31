@@ -81,7 +81,7 @@ namespace Nut65Desk
                 {
                     string id="test-"+i.ToString("D2");
                     var package=new KeyboardPackage { formatVersion=1,id=id,name="Sample "+id,capabilities=caps,
-                        menu=new KeyboardMenuPath{model=id,color="White",keycaps="Test"} };
+                        menu=new KeyboardMenuPath{model=i==3?"test-02":id,color=i==3?"Yellow":"White",keycaps="Test"} };
                     var layout=new { width=100,height=80,frames=2,keys=new[]{new{code="KeyA",x=0,y=0,w=10,h=10}} };
                     string path=Path.Combine(folder,id+".zip");
                     using (var file=File.Open(path,FileMode.CreateNew))
@@ -116,20 +116,199 @@ namespace Nut65Desk
                 if (elapsed.Elapsed.TotalSeconds>30) throw new TimeoutException("Gallery operation timed out");
             } while (!ready());
         }
+        private void CheckOpening()
+        {
+            var area=Screen.FromHandle(Handle).WorkingArea;
+            Expect(area.Contains(Bounds) && Math.Abs(Left-area.Left-(area.Width-Width)/2)<=1 &&
+                Math.Abs(Top-area.Top-(area.Height-Height)/2)<=1,"centered in the working area on first open");
+            Expect(grid.Items.Count==0 && grid.EmptyMessage=="正在读取素材…","loading before first scan");
+            // A hidden form makes all its children report Visible=false, even a visible empty action.
+            grid.Controls.Remove(emptyAction);
+            try {Expect(!emptyAction.Visible,"no empty action before first scan");}
+            finally {grid.Controls.Add(emptyAction);}
+            Console.WriteLine("PASS centered opening and initial loading state");
+        }
+        private void PaintButton(Button button,Bitmap target,Color previous)
+        {
+            target.SetResolution(96*scale,96*scale);
+            using(var g=Graphics.FromImage(target))
+            using(var e=new PaintEventArgs(g,button.ClientRectangle))
+            {
+                // ButtonBase is opaque. Simulate a reused buffer without clearing it to the parent color.
+                g.Clear(previous);
+                InvokePaint(button,e);
+            }
+        }
+        private void CheckButtonPaint(Button button,Color background)
+        {
+            string name=button.Text.Length>0?button.Text:button.AccessibleName;
+            int w=button.ClientSize.Width,h=button.ClientSize.Height;
+            using(var first=new Bitmap(w,h,PixelFormat.Format32bppRgb))
+            using(var second=new Bitmap(w,h,PixelFormat.Format32bppRgb))
+            {
+                PaintButton(button,first,PaintKit.Accent);
+                PaintButton(button,second,Color.Black);
+                for(int y=0;y<h;y++)
+                for(int x=0;x<w;x++)
+                {
+                    int pixel=first.GetPixel(x,y).ToArgb();
+                    if(pixel!=second.GetPixel(x,y).ToArgb())
+                        throw new Exception("Previous paint visible on "+name+" at "+x+","+y);
+                    if((x==0||x==w-1)&&(y==0||y==h-1))
+                        Expect(pixel==background.ToArgb(),"wrong background at corner of "+name);
+                }
+            }
+        }
         private void CheckSizing()
         {
-            foreach (var width in new[]{955,1000,1350})
+            Expect(!inspecting && !showFilters && grid.Items.Count==32,"start in the flat gallery");
+            Expect(grid.Items.Take(31).Select(c=>c.Menu.model).Distinct().Count()==31,"different models first");
+            foreach(var width in new[]{955,1000,1240,1350})
             {
                 ClientSize=new Size(D(width),D(590));
+                showFilters=true;
                 Arrange();
-                foreach (var b in new[]{downloadAll,sync,import})
+                if(width==955)
+                    Expect(grid.TileBounds(5).Bottom<=grid.Height,"two full rows at minimum size with filters");
+                foreach(var b in new[]{sync,filterButton,models,colors,sort})
                 {
-                    Size needed=TextRenderer.MeasureText(b.Text,b.Font);
-                    Expect(b.Width>=needed.Width && b.Height>=needed.Height,"clipped text on "+b.Text);
+                    var needed=TextRenderer.MeasureText(b.Text,b.Font);
+                    Expect(b.Width>=needed.Width+D(26) && b.Height>=needed.Height,"clipped button "+b.Text);
                 }
-                Expect(publicSummary.Right<downloadAll.Left && heading.Right<import.Left && import.Right<sync.Left &&
-                    downloadAll.Bottom<search.Top && filters.Last().Right<sort.Left,"controls overlap");
+                Expect(tabs.Last().Right<query.Left && query.Right<filterButton.Left &&
+                    filterButton.Right<sync.Left && sync.Right<more.Left && more.Right<ClientSize.Width,"main toolbar overlap");
+                Expect(query.Bottom<models.Top && models.Right<colors.Left && colors.Right<filters.First().Left &&
+                    filters.Last().Right<reset.Left && reset.Right<sort.Left && rows.Bottom<grid.Top,"filters overlap");
+                if(width==1240)
+                {
+                    foreach(var b in tabs.Concat(new[]{filterButton,sync,more}))CheckButtonPaint(b,Color.White);
+                    foreach(var b in filters.Concat(new[]{models,colors,sort,reset,emptyAction,cancel}))
+                        CheckButtonPaint(b,PaintKit.Page);
+                    foreach(var b in new[]{tiles,rows})CheckButtonPaint(b,PaintKit.Hex(0xe9ebf2));
+                }
+                var selected=grid.Items.Single(c=>c.Id=="test-01");
+                SetCompact(true);SelectItem(selected);
+                Expect(inspecting && !showInfo && modelName.Right<star.Left && star.Right<secondary.Left &&
+                    secondary.Right<primary.Left && caption.Bottom<hero.Top,"item header");
+                if(width==1240)
+                {
+                    foreach(var b in new[]{back,star,primary,secondary,remove,info})CheckButtonPaint(b,Color.White);
+                    // The generated package is 2D only, so layout skips the hidden angle buttons.
+                    foreach(var b in angles)
+                    {
+                        b.Size=new Size(D(77),D(37));
+                        CheckButtonPaint(b,Color.White);
+                    }
+                    Console.WriteLine("PASS button repaint and corners on header, gallery and detail backgrounds");
+                }
+                showInfo=true;Arrange();
+                Expect(hero.Bottom<info.Top && info.Bottom<specs.Top && specs.Bottom<=detail.Height,"expanded info");
+                CloseDetails();
+                Expect(!inspecting && grid.Compact && grid.Current==selected,"return to same selection");
+                SetCompact(false);
             }
+            SelectPage(2);
+            Expect(grid.Items.Count==0 && !inspecting,"empty favorites");
+            SelectPage(PublicPage);
+            board="test-02";finish="Yellow";Filter(true);
+            Expect(grid.Items.Single().Id=="test-03" && HasFilters,"filter by model and color");
+            Toggle(grid.Current);SelectPage(2);
+            Expect(grid.Items.Single().Id=="test-03" && !HasFilters,"favorites reset unrelated filters");
+            SelectItem(grid.Current);Toggle(grid.Current);
+            Expect(grid.Items.Count==0 && !inspecting,"remove last favorite while inspecting");
+            SelectPage(PublicPage);
+            Console.WriteLine("PASS flat gallery, filter controls, grid/list, detail, empty favorites and return");
+        }
+        private void CheckSingle(TestFeed feed)
+        {
+            search.Text="test";flags[0]=true;Filter(true);
+            grid.Current=grid.Items.Single(c=>c.Id=="test-21");
+            grid.Reveal();
+            int index=grid.Items.IndexOf(grid.Current);
+            var before=grid.TileBounds(index);
+            string[] order=grid.Items.Select(c=>c.Id).ToArray();
+            Expect(grid.TileBounds(0).Y<0 && before.Bottom<=grid.Height,"scrolled to non-first item");
+            int n=feed.Requests.Count;
+            grid.QuickAction(grid.Current);
+            WaitFor(()=>!Busy);
+            Expect(feed.Requests.Count==n+1 && feed.Requests.Last()=="test-21.zip","only download tapped package");
+            Expect(!inspecting && grid.Current.Local!=null && grid.Current.Id=="test-21" &&
+                search.Text=="test" && flags[0] && active==PublicPage,"download in place");
+            Expect(grid.TileBounds(index)==before && order.SequenceEqual(grid.Items.Select(c=>c.Id)),"no jump after download");
+            grid.SelectCard(grid.Current);
+            CloseDetails();
+            Expect(grid.TileBounds(index)==before && !inspecting,"scroll preserved after detail");
+            Status("");ClearSearch();Filter(true);
+            Console.WriteLine("PASS single download preserves search, order and scroll position");
+        }
+        private void CheckCachedPreviews(TestFeed feed)
+        {
+            // Simulate opening local details while the disk cache is still pending.
+            SelectPage(0);
+            shared=new Listing[0];
+            Scan(null);
+            var local=grid.Items.Single(c=>c.Id=="test-01");
+            SelectItem(local);
+            WaitFor(()=>!rendering && hero.Image!=null);
+            var localImage=Thumbnail(local);
+            var localPreview=hero.Image;
+            Expect(localImage!=null && local.Remote==null,"local preview before cached catalog");
+            feed.Offline=true;
+            RefreshPublic();
+            WaitFor(()=>publicRefresh==null);
+            Expect(publicFailed && shared.Length==32 && grid.Items.Count==32,"read previous public catalog offline");
+            Expect(note.Text.Length==0 && sync.Text=="重试","offline cache should not push a footer over the last row");
+            Expect(inspecting && grid.Current==local && local.Update && hero.Image==localPreview &&
+                Thumbnail(local)==localImage,"cache hit kept local card, thumbnail and open details");
+            CloseDetails();
+            SelectPage(PublicPage);
+            var cards=new[]{"test-00","test-01","test-02"}.Select(id=>grid.Items.Single(c=>c.Id==id)).ToArray();
+            Expect(cards[0].BuiltIn && cards[1].Managed && cards[2].Local==null,"cached catalog merged with local packages");
+            foreach(var card in cards)Thumbnail(card);
+            WaitFor(()=>!rendering);
+            var images=cards.Select(Thumbnail).ToArray();
+            Expect(images.All(image=>image!=null),"cached previews available offline");
+
+            feed.Offline=false;
+            foreach(var selected in cards.Skip(1))
+            {
+                SelectItem(selected);
+                WaitFor(()=>hero.Image!=null);
+                var preview=hero.Image;
+                int before=feed.Requests.Count;
+                RefreshPublic();
+                WaitFor(()=>publicRefresh==null);
+                Expect(!publicFailed && feed.Requests.Count==before+1 && feed.Requests.Last()=="catalog.json",
+                    "background refresh completed");
+                Expect(inspecting && grid.Current==selected && hero.Image==preview && preview.Width>0,
+                    "open preview preserved for "+selected.Id);
+                for(int i=0;i<cards.Length;i++)
+                    Expect(grid.Items.Contains(cards[i]) && Thumbnail(cards[i])==images[i] && images[i].Width>0,
+                        "background refresh kept card and thumbnail for "+cards[i].Id);
+                CloseDetails();
+            }
+            Reload();
+            WaitFor(()=>publicRefresh==null);
+            Expect(!publicFailed && sync.Enabled && downloadAll.Enabled,"recover from cached fallback");
+            for(int i=0;i<cards.Length;i++)
+            {
+                var next=grid.Items.Single(c=>c.Id==cards[i].Id);
+                Expect(Thumbnail(next)==images[i] && images[i].Width>0,"manual reload kept thumbnail for "+next.Id);
+            }
+            var original=shared;
+            var old=all.Single(c=>c.Id=="test-02");
+            var retained=all.Single(c=>c.Id=="test-01");
+            var version=old.Remote;
+            var changed=new Listing{id=version.id,menu=version.menu,capabilities=version.capabilities,
+                name=version.name,version=version.version,size=version.size,keys=version.keys,
+                sha256=version.sha256,preview=version.preview+"\n"};
+            ApplyPublicCatalog(new[]{changed});
+            Expect(grid.Items.Single()!=old && !thumbs.ContainsKey(old),"replace changed preview");
+            Expect(all.Count==3 && all.Contains(retained) && retained.Remote==null && !retained.Update,
+                "remove withdrawn remote listings, keep local files");
+            ApplyPublicCatalog(original);
+            Expect(grid.Items.Count==32 && retained.Update,"restore available updates");
+            Console.WriteLine("PASS cached previews, background refresh with open details, manual reload and catalog changes");
         }
         private void CheckRefresh(TestFeed feed)
         {
@@ -138,6 +317,7 @@ namespace Nut65Desk
             flags[1]=true;
             feed.Offline=true;
             SelectPage(PublicPage);
+            Expect(grid.EmptyMessage=="正在读取公共素材…","wait for public catalog before showing empty results");
             WaitFor(()=>publicRefresh==null);
             Expect(publicFailed && sync.Enabled && !downloadAll.Enabled && grid.EmptyMessage!=null,"first launch offline");
             feed.Offline=false;
@@ -152,16 +332,7 @@ namespace Nut65Desk
             Expect(grid.Items.Count==32 && MissingPublic().Count()==30 && !publicFailed,"repeat refresh");
             Expect(feed.Requests.Count==3 && feed.Requests.All(n=>n=="catalog.json"),"no automatic ZIP download");
 
-            // Simulate a restart without an in-memory listing and without network access.
-            shared=new Listing[0];
-            feed.Offline=true;
-            Reload();
-            WaitFor(()=>publicRefresh==null);
-            Expect(publicFailed && shared.Length==32 && grid.Items.Count==32,"read previous public catalog offline");
-            feed.Offline=false;
-            Reload();
-            WaitFor(()=>publicRefresh==null);
-            Expect(!publicFailed && sync.Enabled && downloadAll.Enabled,"recover from cached fallback");
+            CheckCachedPreviews(feed);
             Console.WriteLine("PASS public refresh, offline cache, retries, local priority, layout and no automatic ZIPs");
         }
         private void CheckBatch(TestFeed feed,Listing[] items)
@@ -178,6 +349,7 @@ namespace Nut65Desk
             Expect(MissingPublic().Count()==29 && store.InstalledHash("test-02")==items[2].sha256 &&
                 note.Text.Contains("取消"),"cancel keeps completed package");
             feed.Stall=null;
+            CheckSingle(feed);
             feed.Corrupt="test-05.zip";
             DownloadMissing(MissingPublic().ToArray());
             WaitFor(()=>!Busy);
@@ -200,6 +372,33 @@ namespace Nut65Desk
             Expect(!ShowPublic && !downloadAll.Enabled && !MissingPublic().Any(),"private library isolation");
             Console.WriteLine("PASS progress, cancel, resume, SHA-256 rejection, retry only remaining items and cleanup");
         }
+        private static void CheckOldCatalog(string folder, Listing sample, string builtins)
+        {
+            var json=new JavaScriptSerializer();
+            var retired=new[]{"dp104-blue-bird","EVO75-ICE-CALKIS","qk100mk2-ancore-light"};
+            var kept=new[]{"dp104-blue","evo75-ice","evo75-basalt","evo75-basalt-hx20-alpha","qk100mk2-pink","evo80-ancore-light"};
+            var listings=retired.Concat(kept).Select(id=>{
+                var entry=json.Deserialize<Listing>(json.Serialize(sample));
+                entry.id=id;return entry;
+            }).ToArray();
+            var bytes=Encoding.UTF8.GetBytes(json.Serialize(new Catalog{formatVersion=1,items=listings}));
+            Expect(Catalog.Parse(bytes).Select(p=>p.id).SequenceEqual(kept),"old catalog excludes retired IDs only");
+            string oldFolder=Path.Combine(folder,"previous-version");
+            foreach(string id in retired)
+            {
+                string directory=Path.Combine(oldFolder,id);
+                Directory.CreateDirectory(directory);
+                foreach(string file in Directory.GetFiles(Path.Combine(builtins,"test-00")))
+                {
+                    string dest=Path.Combine(directory,Path.GetFileName(file));
+                    if(Path.GetFileName(file)=="keyboard.json")File.WriteAllText(dest,File.ReadAllText(file).Replace("test-00",id));
+                    else File.Copy(file,dest);
+                }
+                Expect(KeyboardLibrary.ReadPackage(directory)!=null,"valid legacy package");
+            }
+            Expect(new KeyboardLibrary(builtins,oldFolder).Scan().Single().id=="test-00","exclude previously installed retired IDs");
+            Console.WriteLine("PASS legacy listing and folder isolation, original sets and gray HX20 remain available");
+        }
         internal static void CheckPublicGallery(string folder)
         {
             var feed=new TestFeed();
@@ -207,9 +406,11 @@ namespace Nut65Desk
             string system=Path.Combine(folder,"builtin");
             var builtinStore=new PackageStore(null,system);
             builtinStore.Install(Path.Combine(folder,"test-00.zip"),"test-00",items[0].sha256,false,Artwork.Validate);
+            CheckOldCatalog(folder,items[0],system);
             using (var http=new HttpClient(feed))
             using (var gallery=new Gallery(system,folder,new GitHubSource(Path.Combine(folder,"Gallery"),http)))
             {
+                gallery.CheckOpening();
                 gallery.store.Install(Path.Combine(folder,"test-01.zip"),"test-01",null,false,Artwork.Validate);
                 gallery.CheckRefresh(feed);
                 gallery.CheckBatch(feed,items);

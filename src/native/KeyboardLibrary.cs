@@ -79,6 +79,15 @@ namespace Nut65Desk
 
     internal sealed class KeyboardLibrary
     {
+        // A previous gallery release installed these IDs. Keep existing files intact
+        // but omit them from the tray, cached catalogs, favorites and batch downloads.
+        private static readonly HashSet<string> ArchivedIds=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "evo75-ice-bird","evo75-ice-calkis","evo75-ice-skyline","evo75-ice-hardcourt",
+            "dp104-blue-bird","dp104-blue-calkis","dp104-blue-skyline","dp104-blue-hardcourt",
+            "qk100mk2-ancore-light","qk100mk2-supernova","qk100mk2-skyline","qk100mk2-hose"
+        };
+        internal static bool IsArchived(string id) { return ArchivedIds.Contains(id); }
+
         private readonly string builtin;
         internal readonly string UserFolder;
         internal KeyboardLibrary(string bundledFolder, string userFolder)
@@ -142,7 +151,7 @@ namespace Nut65Desk
                     try
                     {
                         var item = ReadPackage(dir);
-                        if (item == null || !String.Equals(Path.GetFileName(dir), item.id, StringComparison.OrdinalIgnoreCase) ||
+                        if (item == null || IsArchived(item.id) || !String.Equals(Path.GetFileName(dir), item.id, StringComparison.OrdinalIgnoreCase) ||
                             found.ContainsKey(item.id)) continue;
                         found.Add(item.id, item);
                     }

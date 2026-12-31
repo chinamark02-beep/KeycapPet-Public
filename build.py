@@ -13,7 +13,38 @@ from zipfile import ZipFile
 from src.starter_keyboard import build_starter
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.16.3'
+VERSION = '1.17.0'
+PREVIEW_SHA256 = '1149622de325557217db92aeddb57bbb48c69f8b8117d05a21ef80f148842208'
+# Only ship reviewed files. Exclude edits, local test data and npm dependencies.
+CREATION_FILES = (
+    'CREATE.md',
+    'gallery.md',
+    'private-releases.md',
+    'KEYBOARDS.md',
+    'creator/library/keyboards/Tide8/assemblies.json',
+    'creator/library/keyboards/Tide8/layout.json',
+    'creator/library/keycaps/Tide8/finish.json',
+    'creator/skills/keycappet-keyboard-replica/SKILL.md',
+    'creator/skills/keycappet-keycap-replica/SKILL.md',
+    'creator/skills/keycappet-rgb-lighting/SKILL.md',
+    'creator/skills/keycappet-typing-paws/SKILL.md',
+    'creator/src/three/build.py',
+    'creator/src/three/closeup-light.js',
+    'creator/src/three/entry-tide.js',
+    'creator/src/three/left-view.json',
+    'creator/src/three/package.json',
+    'creator/src/three/pet-light.js',
+    'creator/src/three/pet.js',
+    'creator/src/three/scene.html',
+    'creator/src/three/bake/capture.cjs',
+    'creator/src/three/bake/order.py',
+    'creator/src/three/bake/scene.cjs',
+    'creator/src/three/licenses/KeycapPet-GPLv3.txt',
+    'creator/src/three/licenses/Three-MIT.txt',
+    'creator/tools/export_catalog.py',
+    'creator/tools/keyboard_assets.py',
+    'creator/tools/mix.py',
+)
 RESVG_URL = 'https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip'
 ZIP_SHA256 = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
 EXE_SHA256 = '8073a55ddd245b317338e6ad6fdbbfc70a0b46976c25c2a16068dc60f2c27d46'
@@ -71,6 +102,21 @@ def compile_app(work, payload):
         shutil.copyfile(ROOT / name, payload / name)
 
 
+def install_resources(payload, showcase):
+    for name in CREATION_FILES:
+        source = ROOT / name
+        if source.resolve() != source or not source.is_file():
+            raise ValueError(f'Missing or linked creator file: {name}')
+        target = payload / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(source, target)
+    if showcase is not None:
+        target = payload / 'assets/showcase-v1.json'
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(showcase, target)
+        verify(target, PREVIEW_SHA256)
+
+
 def build_keyboard(work, payload, renderer):
     board = build_starter(payload / 'assets/keyboards')
     previews = payload / 'assets/previews'
@@ -118,6 +164,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--resvg', type=Path, metavar='EXE',
                         help='Use a local copy of the official resvg 0.51.0 Windows x64 executable')
+    parser.add_argument('--showcase', type=Path, metavar='JSON',
+                        help='Embed the verified offline model previews for this release')
     parser.add_argument('--payload-only', action='store_true',
                         help='Build the runnable application folder and skip the installer')
     args = parser.parse_args()
@@ -137,6 +185,7 @@ def main():
         renderer = prepare_renderer(work, payload, args.resvg)
         compile_app(work, payload)
         build_keyboard(work, payload, renderer)
+        install_resources(payload, args.showcase)
         if args.payload_only:
             result = publish(payload, output / 'payload-Lite')
         else:

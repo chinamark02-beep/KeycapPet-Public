@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -29,6 +30,7 @@ namespace Nut65Desk
         internal byte[] feed,combos;
         internal int requests;
         internal bool unexpected;
+        internal TaskCompletionSource<bool> pause;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token)
         {
             string uri=message.RequestUri.AbsoluteUri;
@@ -37,8 +39,11 @@ namespace Nut65Desk
             if(uri==GitHubSource.PublicRoot+MaterialCatalog.FileName){requests++;data=feed;}
             else if(uri==GitHubSource.PublicRoot+"catalog.json")data=combos;
             else unexpected=true;
-            return Task.FromResult(data==null?new HttpResponseMessage(HttpStatusCode.NotFound):
-                new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(data)});
+            var response=data==null?new HttpResponseMessage(HttpStatusCode.NotFound):
+                new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(data)};
+            var wait=pause;
+            if(wait==null)return Task.FromResult(response);
+            return wait.Task.ContinueWith(_=>response,token,TaskContinuationOptions.None,TaskScheduler.Default);
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -108,7 +113,7 @@ namespace Nut65Desk
         }
         private void CheckHeader()
         {
-            var shown=Controls.Cast<Control>().Where(c=>c.Visible&&c.Top<HeaderHeight&&c!=detail).ToList();
+            var shown=Controls.Cast<Control>().Where(c=>c.Visible&&c.Top<HeaderHeight&&c!=transfer&&c!=overlay).ToList();
             Check(shown.Contains(createButton),"missing add");
             foreach(var c in shown)
             {
@@ -117,9 +122,77 @@ namespace Nut65Desk
                     if(c!=other)Check(!c.Bounds.IntersectsWith(other.Bounds),"header collision "+c.Text+" / "+other.Text);
             }
         }
+        private void CheckRefreshBar(ShowcaseTests fake,Button button)
+        {
+            // Keep the reply pending until the UI has displayed indeterminate progress.
+            var wait=fake.pause=new TaskCompletionSource<bool>();
+            try
+            {
+                button.PerformClick();
+                Check(!button.Enabled && transfer.Visible && transfer.Percent==-1 &&
+                    transfer.Width==ClientSize.Width && transfer.Bottom==HeaderHeight,
+                    "missing refresh progress on "+button.Text);
+                CheckHeader();
+            }
+            finally {wait.SetResult(true);fake.pause=null;}
+            PumpUntil(()=>materialLoad==null && publicRefresh==null);
+            Check(!transfer.Visible && button.Enabled,"progress not cleared after refresh");
+        }
+        private void CheckMaterialPhoto(string root,string shots,int width)
+        {
+            assets.Refresh();
+            PumpUntil(()=>assets.Idle);
+            var item=assets.Current;
+            var previous=assets.TileBounds(assets.Items.IndexOf(item));
+            var file=Path.Combine(root,"assets","hd",item.kind,item.id+".jpg");
+            assets.SelectCard(item);
+            PumpUntil(()=>overlay!=null && overlay.Image!=null);
+            var photo=overlay;
+            Check(photo.Visible && photo.Bounds==ClientRectangle && Controls.GetChildIndex(photo)==0 &&
+                assets.Visible && assets.Current==item && onMaterials,"material preview must cover the client area");
+            if(File.Exists(file))
+            {
+                Check(photo.Image.Size==new Size(1680,760),"missing high-resolution "+item.kind+" image");
+                // A later feed can reuse an existing ID with a different thumbnail.
+                using(var image=new Bitmap(32,16))
+                using(var stream=new MemoryStream())
+                {
+                    image.Save(stream,ImageFormat.Jpeg);
+                    var changed=new MaterialPreview{kind=item.kind,id=item.id,preview=Convert.ToBase64String(stream.ToArray())};
+                    changed.Validate();
+                    using(var actual=previews.MaterialImage(changed,1680))
+                        Check(actual.Size==image.Size,"ignored a changed material thumbnail");
+                }
+            }
+            else using(var thumbnail=item.Open())
+                Check(photo.Image.Width>=thumbnail.Width,"preview is smaller than the source thumbnail");
+            ShowcaseTests.Shot(this,shots,item.kind+"-preview-"+width);
+
+            const BindingFlags access=BindingFlags.Instance|BindingFlags.NonPublic;
+            var bounds=typeof(ZoomOverlay).GetProperty("ImageBounds",access);
+            Func<RectangleF> imageArea=()=>(RectangleF)bounds.GetValue(photo,null);
+            Action<string,MouseEventArgs> mouse=(method,e)=>
+                typeof(ZoomOverlay).GetMethod(method,access).Invoke(photo,new object[]{e});
+            int x=photo.Width/2,y=photo.Height/2;
+            var original=imageArea();
+            var wheel=new HandledMouseEventArgs(MouseButtons.None,0,x,y,120);
+            mouse("OnMouseWheel",wheel);
+            Check(wheel.Handled && imageArea().Width>original.Width && overlay==photo,"zoom over material photo");
+            mouse("OnMouseWheel",new MouseEventArgs(MouseButtons.None,0,x,y,-120));
+            Check(Math.Abs(original.Width-imageArea().Width)<1,"reverse zoom");
+            var release=new MouseEventArgs(MouseButtons.Left,1,x+D(24),y+D(12),0);
+            mouse("OnMouseDown",new MouseEventArgs(MouseButtons.Left,1,x,y,0));
+            mouse("OnMouseMove",release);mouse("OnMouseUp",release);
+            Check(overlay==photo && Math.Abs(imageArea().Left-original.Left-D(24))<1 &&
+                Math.Abs(imageArea().Top-original.Top-D(12))<1,"drag moves the image without dismissing");
+            var outside=new MouseEventArgs(MouseButtons.Left,1,2,2,0);
+            mouse("OnMouseDown",outside);mouse("OnMouseUp",outside);
+            Check(overlay==null && photo.IsDisposed && assets.Current==item &&
+                assets.TileBounds(assets.Items.IndexOf(item))==previous,"click outside restores material selection");
+        }
         internal void CheckShowcase(string root,string shots,ShowcaseTests fake)
         {
-            PumpUntil(()=>publicRefresh==null&&grid.Items.Count>0);
+            PumpUntil(()=>publicRefresh==null&&grid.Items.Count>0&&!rendering);
             string activeId=grid.Current.Id;
             var initial=grid.Items.Count;
             var source=File.ReadAllBytes(InstalledShowcase);
@@ -132,20 +205,22 @@ namespace Nut65Desk
             foreach(int width in new[]{955,1240})
             {
                 ClientSize=new Size(D(width),D(width==955?590:810));
-                PumpUntil(()=>true);
+                PumpUntil(()=>!rendering);
                 CheckHeader();
                 ShowcaseTests.Shot(this,shots,"pairs-"+width);
                 search.Text="Snow";
                 materialsPage.PerformClick();
-                PumpUntil(()=>materialLoad==null);
+                PumpUntil(()=>materialLoad==null && assets.Idle);
                 CheckHeader();
-                Check(onMaterials&&!inspecting&&assets.Visible&&!grid.Visible&&!filterButton.Visible&&
-                    !detail.Visible&&assets.Items.Count==catalog.Length&&fake.requests==0,"offline read-only view");
+                Check(onMaterials&&overlay==null&&assets.Visible&&!grid.Visible&&!filterButton.Visible&&
+                    assets.Items.Count==catalog.Length&&fake.requests==0,"offline read-only view");
                 ShowcaseTests.Shot(this,shots,"materials-"+width);
                 categories[1].PerformClick();
                 Check(assets.Items.Count==boards&&assets.Items.All(c=>c.Keyboard),"keyboard filter");
+                CheckMaterialPhoto(root,shots,width);
                 categories[2].PerformClick();
                 Check(assets.Items.Count==caps&&assets.Items.All(c=>!c.Keyboard),"keycap filter");
+                CheckMaterialPhoto(root,shots,width);
                 ShowcaseTests.Shot(this,shots,"caps-"+width);
                 assetSearch.Text="蒸汽波";
                 int matches=catalog.Count(c=>!c.Keyboard&&c.Search.Contains("蒸汽波"));
@@ -159,20 +234,41 @@ namespace Nut65Desk
                 Check(assets.Items.Count==0,"empty view");
                 assetSearch.Clear();categories[0].PerformClick();
                 pairPage.PerformClick();
+                PumpUntil(()=>!rendering);
                 Check(grid.Items.Count==initial,"pair list changed");
                 SelectItem(grid.Items.First(p=>p.Id==activeId));
-                Check(createButton.Visible&&Controls.GetChildIndex(createButton)<Controls.GetChildIndex(detail),"add obscured");
-                Check(!detail.Controls.Cast<Control>().Any(c=>c.Visible&&c.Bounds.IntersectsWith(createButton.Bounds)),"detail overlap");
-                PumpUntil(()=>hero.Image!=null);
-                ShowcaseTests.Shot(this,shots,"detail-"+width);
-                CloseDetails();
+                PumpUntil(()=>overlay!=null && overlay.Image!=null);
+                Check(overlay.Bounds==ClientRectangle && Controls.GetChildIndex(overlay)==0 &&
+                    grid.Visible && grid.Current.Id==activeId,"preview over the selected pair");
+                ShowcaseTests.Shot(this,shots,"pair-preview-"+width);
+                overlay.Close();
+                Check(overlay==null && createButton.Visible && grid.Items.Count==initial &&
+                    grid.Current.Id==activeId,"close restores pair list");
+                CheckHeader();
             }
-            Console.WriteLine("PASS gallery {0}x: {1} cases / {2} sets, responsive navigation, search, details",scale,boards,caps);
+            var remote=grid.Items.FirstOrDefault(p=>p.Local==null &&
+                File.Exists(Path.Combine(root,"assets","hd","combinations",p.Id+".png")));
+            if(remote!=null)
+            {
+                SelectItem(remote);
+                PumpUntil(()=>overlay!=null && overlay.Image!=null);
+                Check(overlay.Image.Size==new Size(1680,720) && remote.Local==null && !fake.unexpected,
+                    "remote preview should use the bundled image without a package download");
+                ShowcaseTests.Shot(this,shots,"remote-preview");
+                overlay.Close();
+                var next=new Card{Remote=new Listing{id=remote.Id,capabilities=remote.Remote.capabilities,
+                    sha256=new string('0',64),preview=remote.Remote.preview}};
+                using(var image=previews.CardImage(next,next.DefaultView,1680))
+                using(var fallback=next.Remote.Preview())
+                    Check(image.Size==fallback.Size,"outdated HD image used for a different release package");
+            }
+            Console.WriteLine("PASS gallery {0}x: {1} cases / {2} sets, responsive navigation, search and zoom overlays",scale,boards,caps);
+            CheckRefreshBar(fake,sync);
             materialsPage.PerformClick();
             assets.Current=assets.Items.Last();assets.Reveal();
             string selected=assets.Current.id;
             fake.feed=source;
-            refreshMaterials.PerformClick();PumpUntil(()=>materialLoad==null);
+            CheckRefreshBar(fake,refreshMaterials);
             Check(fake.requests==1&&!fake.unexpected&&File.ReadAllBytes(MaterialCache).SequenceEqual(source),"refresh not cached");
             Check(assets.Current.id==selected&&assets.Items.Contains(assets.Current),"refresh lost selection");
             fake.feed=new byte[]{123,125};
@@ -189,7 +285,7 @@ namespace Nut65Desk
             catalogItems=new MaterialPreview[0];
             File.SetLastWriteTimeUtc(MaterialCache,DateTime.UtcNow.AddMinutes(5));
             materialsPage.PerformClick();
-            PumpUntil(()=>materialLoad==null);
+            PumpUntil(()=>materialLoad==null && assets.Idle);
             Check(fake.requests==3&&assets.Items.Count==catalog.Length&&!libraryNotice.Visible&&
                 assets.Items.Any(p=>p.name=="DP104 cached"),"offline cached previews");
             Console.WriteLine("PASS anonymous updates, invalid data rejection, offline fallback, warm and cold caches");

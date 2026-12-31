@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("KeycapPet 素材库")]
-[assembly: AssemblyVersion("1.17.1.0")]
+[assembly: AssemblyVersion("1.18.0.0")]
 
 namespace Nut65Desk
 {
@@ -44,27 +44,25 @@ namespace Nut65Desk
         private readonly PackageStore store;
         private readonly GitHubSource github;
         private readonly float scale;
-        private readonly Panel detail=new Panel();
+        private readonly PreviewLibrary previews;
+        private ZoomOverlay overlay;
+        private readonly TransferBar transfer=new TransferBar();
         private readonly CardGrid grid=new CardGrid();
-        private readonly Label note=PaintKit.Label("",PaintKit.Small),modelName=PaintKit.Label("",PaintKit.ModelBig),
-            caption=PaintKit.Label("");
+        private readonly Label note=PaintKit.Label("",PaintKit.Small);
         private readonly TextBox search=new TextBox();
         private readonly SearchBox query;
-        private readonly PreviewBox hero=new PreviewBox{Cursor=Cursors.Hand,AccessibleName="放大键盘预览"};
-        private readonly PropertiesTable specs=new PropertiesTable();
         private readonly ToolTip tip=new ToolTip{InitialDelay=400,ReshowDelay=120,AutoPopDelay=7000};
-        private readonly List<Button> tabs=new List<Button>(),filters=new List<Button>(),angles=new List<Button>();
-        private readonly Button sync,primary,secondary,remove,star,reset,sort,cancel,models,colors,tiles,rows,
-            emptyAction,more,filterButton,back,info;
+        private readonly List<Button> tabs=new List<Button>(),filters=new List<Button>();
+        private readonly Button sync,reset,sort,cancel,models,colors,tiles,rows,
+            emptyAction,more,filterButton;
         private readonly ContextMenuStrip menu=new ContextMenuStrip{ShowImageMargin=false,Font=PaintKit.Normal};
         private readonly ToolStripMenuItem downloadAll=new ToolStripMenuItem(),import=new ToolStripMenuItem("导入 ZIP…"),
             connect=new ToolStripMenuItem(),openPublic=new ToolStripMenuItem("公共素材"),openPrivate=new ToolStripMenuItem("我的私库");
-        private bool inspecting,showFilters,showInfo;
+        private bool showFilters;
         private readonly System.Windows.Forms.Timer noticeTimer=new System.Windows.Forms.Timer{Interval=6000};
         private string finish="";
         private bool modifying,arranging;
-        private Card displayed;
-        private string displayedView;
+        private string viewCard;
         private readonly HashSet<string> favorites=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<Card> all=new List<Card>();
         private Listing[] shared=new Listing[0], personal=new Listing[0];
@@ -96,6 +94,7 @@ namespace Nut65Desk
             prefs=Path.Combine(root,"settings.json"); likes=Path.Combine(data,"favorites.txt");
             Directory.CreateDirectory(data);
             store=new PackageStore(builtin,user);
+            previews=new PreviewLibrary(builtin);
             github=source??new GitHubSource(data);
             usingPrivate=github.Connected;
             if (File.Exists(likes)) foreach (var s in File.ReadAllLines(likes)) favorites.Add(s);
@@ -110,8 +109,7 @@ namespace Nut65Desk
             ClientSize=new Size(Math.Min(D(1240),screen.Width-D(48)),Math.Min(D(820),screen.Height-D(80)));
             Location=new Point(screen.Left+Math.Max(0,(screen.Width-Width)/2),
                 screen.Top+Math.Max(0,(screen.Height-Height)/2));
-            detail.BackColor=PaintKit.Rail;
-            note.ForeColor=caption.ForeColor=PaintKit.Dim;
+            note.ForeColor=PaintKit.Dim;
             sync=PaintKit.Button("刷新",delegate {Reload();},Glyph.Refresh);
             more=PaintKit.Button("",delegate {menu.Show(more,new Point(more.Width,more.Height+D(6)),ToolStripDropDownDirection.BelowLeft);},Glyph.More);
             Hint(more,"更多操作 · 下载全部、导入 ZIP、素材来源");
@@ -122,9 +120,6 @@ namespace Nut65Desk
             openPublic.Click+=delegate {SelectPage(active==PublicPage?0:PublicPage);};
             openPrivate.Click+=delegate {SelectPage(active==PrivatePage?0:PrivatePage);};
             connect.Click+=delegate {Connection();};
-            back=PaintKit.Button("返回",delegate {CloseDetails();},Glyph.Back,Style.Quiet);
-            info=PaintKit.Button("素材信息",delegate {showInfo=!showInfo;Arrange();},Glyph.None,Style.Quiet);
-            ((GalleryButton)info).Chevron=true;
             cancel=PaintKit.Button("取消",delegate {
                 if (operation==null) return;
                 cancel.Enabled=false;operation.Cancel();Status("正在取消…");
@@ -137,28 +132,19 @@ namespace Nut65Desk
             tiles=PaintKit.Button("",delegate {SetCompact(false);},Glyph.Grid,Style.Segment);
             rows=PaintKit.Button("",delegate {SetCompact(true);},Glyph.List,Style.Segment);
             PaintKit.On(tiles,true);Hint(tiles,"网格视图");Hint(rows,"列表视图");
-            primary=PaintKit.Button("应用到桌面",delegate {Primary();},Glyph.Desktop,Style.Action);
-            primary.Font=PaintKit.Strong;
-            secondary=PaintKit.Button("下载更新",delegate {Download(grid.Current);},Glyph.Refresh);
-            remove=PaintKit.Button("移除",delegate {Uninstall();},Glyph.Trash,Style.Quiet);
-            star=PaintKit.Button("",delegate {if(grid.Current!=null)Toggle(grid.Current);},Glyph.Heart,Style.Quiet);
             emptyAction=PaintKit.Button("浏览全部素材",delegate {
                 if(CanRetry){Reload();return;}
                 if(HasFilters){ClearSearch();Filter(true);}else ResetFilters();
             },Glyph.None,Style.Soft);
-            hero.BackColor=PaintKit.Rail;
-            hero.Click+=delegate {Zoom();};
-            tip.SetToolTip(hero,"点击放大预览");
             search.AccessibleName="搜索型号、配色或键帽";
             query=new SearchBox(search,scale);
             search.TextChanged+=delegate {if(!modifying)Filter(true);};
             grid.ScaleFactor=scale;
             grid.ImageFor=Thumbnail;grid.SelectCard=SelectItem;grid.ToggleFavorite=Toggle;grid.Favorite=IsFavorite;
-            grid.QuickAction=QuickAction;
-            Add(this,grid,query,sort,reset,sync,note,cancel,models,colors,tiles,rows,more,filterButton);
+            grid.QuickAction=QuickAction;grid.Download=Download;grid.ShowMenu=OpenCardMenu;
+            Add(this,transfer,grid,query,sort,reset,sync,note,cancel,models,colors,tiles,rows,more,filterButton);
             grid.Controls.Add(emptyAction);
             InitShowcase();
-            Add(detail,back,star,hero,modelName,caption,specs,primary,secondary,remove,info);
             for(int i=0;i<3;i++)
             {
                 int j=i;
@@ -167,7 +153,7 @@ namespace Nut65Desk
                 tabs.Add(b);Controls.Add(b);
             }
             // The header and view selector sit on painted surfaces that differ from the form background.
-            foreach(var button in tabs.Concat(new[]{sync,more,filterButton}))button.BackColor=PaintKit.Rail;
+            foreach(var button in tabs.Concat(new[]{sync,more,filterButton,cancel}))button.BackColor=PaintKit.Rail;
             tiles.BackColor=rows.BackColor=PaintKit.SegmentTrack;
             PaintKit.On(tabs[0],true);
             grid.EmptyMessage="正在读取素材…";
@@ -179,18 +165,16 @@ namespace Nut65Desk
                 var b=PaintKit.Button(tag,delegate {flags[i]=!flags[i];Filter(true);},marks[i],Style.Choice);
                 filters.Add(b);Controls.Add(b);
             }
-            for(int i=0;i<views.Length;i++)
-            {
-                int j=i;
-                var b=PaintKit.Button(labels[i],delegate {view=views[j];Details();},Glyph.None,Style.Choice);
-                b.Font=PaintKit.Small;angles.Add(b);detail.Controls.Add(b);
-            }
-            Controls.Add(detail);detail.BringToFront();
             noticeTimer.Tick+=delegate {noticeTimer.Stop();if(!Busy)Status("");};
             Resize+=delegate {Arrange();};
             KeyPreview=true;
             KeyDown+=delegate(object sender,KeyEventArgs e) {
-                if(!inspecting&&e.Control&&e.KeyCode==Keys.F)
+                if(overlay!=null)
+                {
+                    if(e.KeyCode==Keys.Escape){overlay.Close();e.SuppressKeyPress=true;}
+                    return;
+                }
+                if(e.Control&&e.KeyCode==Keys.F)
                 {
                     var editor=onMaterials?assetSearch:search;
                     editor.Focus();editor.SelectAll();e.SuppressKeyPress=true;
@@ -198,7 +182,6 @@ namespace Nut65Desk
                 if(e.KeyCode==Keys.Escape&&!menu.Visible)
                 {
                     if(onMaterials){if(assetSearch.TextLength>0)assetSearch.Clear();else if(assetCategory!=0)ChooseCategory(0);}
-                    else if(inspecting)CloseDetails();
                     else if(HasFilters){ClearSearch();Filter(true);}
                     else if(showFilters){showFilters=false;Arrange();}
                     e.SuppressKeyPress=true;
@@ -264,7 +247,7 @@ namespace Nut65Desk
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if(inspecting||scale==0)return;
+            if(scale==0)return;
             var g=e.Graphics;
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             int h=HeaderHeight,x=D(ClientSize.Width<D(1100)?20:30),y=(h-D(34))/2;
@@ -289,13 +272,14 @@ namespace Nut65Desk
                 bool small=w<D(1100),low=h<D(680);
                 int head=HeaderHeight,pad=D(small?20:30),btn=D(38),y=(head-btn)/2;
                 int right=w-pad;
-                bool status=!onMaterials&&(Busy||note.Text.Length>0);
-                note.Visible=status;cancel.Visible=!onMaterials&&Busy;
-                cancel.SetBounds(right-D(80),h-D(41),D(80),D(33));
-                note.SetBounds(pad,h-D(42),w-2*pad-(Busy?D(92):0),D(35));
+                bool status=!onMaterials&&!Busy&&note.Text.Length>0;
+                note.Visible=status;
+                note.SetBounds(pad,h-D(42),w-2*pad,D(35));
                 int bottom=h-(status?D(48):0);
-                bool pairing=!inspecting&&!onMaterials;
-                foreach(Control c in new Control[]{sync,more,filterButton,query,grid})c.Visible=pairing;
+                bool pairing=!onMaterials;
+                foreach(Control c in new Control[]{more,filterButton,query,grid})c.Visible=pairing;
+                sync.Visible=pairing&&!Busy;
+                cancel.Visible=Busy;
                 int left=ArrangePages(pad,head,right,y,btn,small);
                 for(int i=0;i<tabs.Count;i++)
                 {
@@ -307,6 +291,7 @@ namespace Nut65Desk
                 }
                 more.SetBounds(createButton.Left-D(10)-btn,y,btn,btn);
                 sync.SetBounds(more.Left-D(93),y,D(83),btn);
+                cancel.Bounds=sync.Bounds;
                 int n=(board!=""?1:0)+(finish!=""?1:0)+flags.Count(b=>b);
                 filterButton.Text=n>0?"筛选 "+n:"筛选";
                 PaintKit.On(filterButton,showFilters||n>0);
@@ -339,50 +324,12 @@ namespace Nut65Desk
                 grid.SetBounds(pad,y,w-pad*2+D(12),Math.Max(D(80),bottom-y-D(13)));
                 emptyAction.SetBounds((grid.Width-D(148))/2,Math.Max(D(28),grid.Height/2-D(82))+D(116),D(148),D(37));
                 if(onMaterials)ArrangeShowcase(pad,head,bottom,btn,w,small);
-                detail.Visible=inspecting;
-                if(inspecting)ArrangeDetail(w,bottom,pad);
+                transfer.SetBounds(0,head-D(4),w,D(4));
+                RefreshProgress();
+                if(overlay!=null)overlay.BringToFront();
                 Invalidate();
             }
             finally{ResumeLayout();arranging=false;}
-        }
-        private void ArrangeDetail(int w,int h,int pad)
-        {
-            var card=grid.Current;
-            detail.SuspendLayout();
-            detail.SetBounds(0,0,w,h);
-            int right=w-pad,head=D(95),rowY=h-D(61);
-            back.SetBounds(pad-D(6),D(26),D(76),D(40));
-            int actionWidth=card.Local==null?D(213):D(153);
-            primary.SetBounds(right-actionWidth-D(55),D(25),actionWidth,D(44));
-            secondary.SetBounds(primary.Left-D(181),D(25),D(171),D(44));
-            star.SetBounds((card.Update?secondary.Left:primary.Left)-D(56),D(25),D(43),D(44));
-            int x=back.Right+D(18),width=star.Left-x-D(12);
-            modelName.SetBounds(x,D(12),width,D(35));
-            caption.SetBounds(x,D(47),width,D(42));
-            caption.TextAlign=ContentAlignment.TopLeft;
-            int infoRow=D(h<D(510)?22:26);
-            int infoWidth=Math.Min(w-pad*2,D(545));
-            int infoHeight=showInfo?specs.Measure(infoWidth,infoRow)+D(20):0;
-            info.Text=showInfo?"收起信息":"素材信息";
-            ((GalleryButton)info).Chevron=!showInfo;
-            specs.Visible=showInfo;PaintKit.On(info,showInfo);
-            if(showInfo){
-                specs.SetBounds((w-infoWidth)/2,h-infoHeight,infoWidth,infoHeight);
-                rowY-=infoHeight;
-            }
-            hero.SetBounds(pad,head,w-2*pad,Math.Max(D(50),rowY-D(19)-head));
-            int left=pad;
-            int n=Enumerable.Range(0,views.Length).Count(i=>CanView(card,i));
-            for(int i=0;i<angles.Count;i++)
-            {
-                var b=angles[i];
-                b.Visible=n>1&&CanView(card,i);
-                if(n<=1||!CanView(card,i))continue;
-                b.SetBounds(left,rowY,D(77),D(37));left=b.Right+D(7);
-            }
-            info.SetBounds(right-D(107),rowY,D(107),D(37));
-            remove.SetBounds(info.Left-D(88),rowY,D(78),D(37));
-            detail.ResumeLayout();
         }
         private static bool CanView(Card card,int i)
         {
@@ -463,7 +410,6 @@ namespace Nut65Desk
             grid.Items=items.ToList();
             if(!grid.Items.Contains(grid.Current))
             {
-                inspecting=false;
                 grid.Current=grid.Items.FirstOrDefault();
             }
             for(int i=0;i<tabs.Count;i++)PaintKit.On(tabs[i],active==i||(i==0&&active>=PublicPage));
@@ -471,7 +417,7 @@ namespace Nut65Desk
             colors.Text=finish==""?"全部配色":finish;
             Hint(colors,colors.Text);PaintKit.On(colors,finish!="");
             for(int i=0;i<flags.Length;i++)PaintKit.On(filters[i],flags[i]);
-            grid.Arrange(resetScroll);Details();
+            grid.Arrange(resetScroll);UpdateActions();Arrange();
             if(!Busy)foreach(var card in grid.Items.Take(12))Thumbnail(card);
         }
         private void Toggle(Card p)
@@ -484,49 +430,55 @@ namespace Nut65Desk
         }
         private void SelectItem(Card p)
         {
-            grid.Current=p;inspecting=true;showInfo=false;view=p.DefaultView;
-            Details();back.Focus();
-        }
-        private void CloseDetails()
-        {
-            inspecting=false;showInfo=false;
-            Details();grid.Focus();
+            if(overlay!=null)return;
+            grid.Current=p;
+            var options=Enumerable.Range(0,views.Length).Where(i=>CanView(p,i)).Select(i=>views[i]).ToArray();
+            if(viewCard!=p.Id||!options.Contains(view))view=p.DefaultView;
+            viewCard=p.Id;
+            var names=options.Select(Angle).ToArray();
+            OpenPreview(names,Math.Max(0,Array.IndexOf(options,view)),i=>{
+                if(options.Length>0)view=options[i];
+                string angle=view;
+                LoadPreview(()=>previews.CardImage(p,angle,1680));
+            });
         }
         private void QuickAction(Card p)
         {
-            if(Busy)return;
-            grid.Current=p;view=p.DefaultView;
-            UpdateActions();Primary();
+            if(Busy||overlay!=null)return;
+            grid.Current=p;
+            if(viewCard!=p.Id||!(view=="2d"?p.Flat:p.Views.Contains(view)))view=p.DefaultView;
+            viewCard=p.Id;
+            Primary();
         }
         private static string Angle(string id)
         { int i=Array.IndexOf(views,id); return i<0?id:labels[i]; }
-        private void Details()
+        private void OpenCardMenu(Card p,Point pt)
         {
-            Card p=grid.Current;
-            UpdateActions();
-            if(!inspecting||p==null)
-            {
-                inspecting=false;
-                if(displayed!=null){displayed=null;ShowHero(null);}
-                Arrange();return;
-            }
-            if(p.Local==null || !(view=="2d"?p.Flat:p.Views.Contains(view)))view=p.DefaultView;
-            for(int i=0;i<angles.Count;i++)PaintKit.On(angles[i],view==views[i]);
-            Hint(star,IsFavorite(p)?"取消收藏":"收藏搭配");PaintKit.On(star,IsFavorite(p));
-            modelName.Text=p.Menu.model;caption.Text=p.Description;
-            tip.SetToolTip(caption,caption.Text);tip.SetToolTip(modelName,modelName.Text);
+            var popup=CardMenu(p);
+            popup.Closed+=delegate {if(IsHandleCreated)BeginInvoke((Action)delegate {popup.Dispose();});else popup.Dispose();};
+            popup.Show(grid,pt);
+        }
+        private ContextMenuStrip CardMenu(Card p)
+        {
+            var popup=new ContextMenuStrip{Font=PaintKit.Normal,ShowImageMargin=false};
+            popup.Items.Add("放大预览",null,delegate {SelectItem(p);});
+            popup.Items.Add(p.Local==null?"下载  "+p.Size:"应用到桌面",null,delegate {QuickAction(p);}).Enabled=!Busy;
+            popup.Items.Add(IsFavorite(p)?"取消收藏":"收藏",null,delegate {Toggle(p);});
+            var info=new ToolStripMenuItem("搭配信息");
+            popup.Items.Add(info);
             string light=String.Join(" · ",p.Lights.Where(l=>l!="off").Select(l=>l=="red"?"红光":l=="ripple"?"涟漪":"幻彩"));
             string effects=String.Join(" · ",p.EffectsList.Select(v=>Effects.Names[Array.IndexOf(Effects.Ids,v)]));
             string source=p.Remote==null?p.Info+"素材":p.Local==null||p.Managed?
                 SourceName+(p.Update?"可更新至 ":"  ")+"v"+p.Remote.version:p.Info+"素材优先";
             string anglesText=String.Join(" · ",p.Views.Select(Angle).Concat(p.Flat?new[]{"2D"}:new string[0]));
-            specs.Configure(p.Keys+" 键",anglesText,p.Paws.Length>0?String.Join(" · ",p.Paws.Select(Angle)):"无",
-                light==""?"无":light,effects==""?"无":effects,source);
-            Arrange();
-            if(displayed!=p||displayedView!=view)
-            {
-                displayed=p;displayedView=view;LoadHero(p,view);
-            }
+            foreach(var text in new[]{p.Menu.model+" · "+p.Keys+" 键",p.Description,"视角  "+anglesText,
+                "猫爪  "+(p.Paws.Length>0?String.Join(" · ",p.Paws.Select(Angle)):"无"),
+                "灯光  "+(light==""?"无":light),"按键效果  "+(effects==""?"无":effects),source})
+                info.DropDownItems.Add(MenuLabel(text)).Enabled=false;
+            if(p.Managed||p.Update)popup.Items.Add(new ToolStripSeparator());
+            if(p.Update)popup.Items.Add("下载更新  "+p.Size,null,delegate{Download(p);}).Enabled=!Busy;
+            if(p.Managed)popup.Items.Add("从本机移除",null,delegate{grid.Current=p;Uninstall();}).Enabled=!Busy&&p.Id!=grid.Applied;
+            return popup;
         }
     }
 }

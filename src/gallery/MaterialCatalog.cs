@@ -21,7 +21,7 @@ namespace Nut65Desk
         public string preview {get;set;}
         internal bool Keyboard {get {return kind=="keyboards";}}
         internal string TypeName {get {return Keyboard?"键盘套件":"键帽";}}
-        internal string Subtitle {get {return TypeName+(count>0?"  ·  "+count+(Keyboard?" 键":" 颗"):"");}}
+        internal string PreviewHash { get; private set; }
         internal string Search {get {return String.Join(" ",name,source,id,TypeName);}}
         private byte[] bytes;
 
@@ -29,6 +29,8 @@ namespace Nut65Desk
         {
             if(preview==null||preview.Length>512*1024)throw new InvalidDataException();
             bytes=Convert.FromBase64String(preview);
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+                PreviewHash=BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
             preview=null;
             // Bound the decoded size before handing untrusted JPEG bytes to GDI+.
             if(bytes.Length<16||bytes[0]!=255||bytes[1]!=216)throw new InvalidDataException();

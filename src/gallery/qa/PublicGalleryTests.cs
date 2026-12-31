@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -159,9 +160,68 @@ namespace Nut65Desk
                 }
             }
         }
+        private void CardMouseDown(Point pt, MouseButtons button, int clicks)
+        {
+            typeof(CardGrid).GetMethod("OnMouseDown",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(grid,new object[]{new MouseEventArgs(button,clicks,pt.X,pt.Y,0)});
+        }
+        private void CheckCardGestures()
+        {
+            // Exercise the actual hit tests without sending commands to the desktop pet.
+            var quick=grid.QuickAction;
+            var download=grid.Download;
+            var show=grid.ShowMenu;
+            var actions=new List<string>();
+            try
+            {
+                grid.QuickAction=p=>actions.Add("quick "+p.Id);
+                grid.Download=p=>actions.Add("download "+p.Id);
+                grid.ShowMenu=(p,pt)=>actions.Add("menu "+p.Id);
+                foreach(bool compact in new[]{false,true})
+                {
+                    SetCompact(compact);
+                    foreach(string id in new[]{"test-00","test-01","test-02"})
+                    {
+                        var p=grid.Items.Single(c=>c.Id==id);
+                        grid.Current=p;
+                        grid.Reveal();
+                        var r=grid.TileBounds(grid.Items.IndexOf(p));
+                        var center=new Point(r.Left+r.Width/2,r.Top+r.Height/2);
+                        actions.Clear();
+                        CardMouseDown(center,MouseButtons.Left,1);
+                        Expect(actions.Count==0 && overlay==null,"missing double-click grace period");
+                        CardMouseDown(center,MouseButtons.Left,2);
+                        Expect(actions.Single()=="quick "+id && overlay==null,"one action per double click");
+                        CardMouseDown(center,MouseButtons.Right,1);
+                        Expect(actions.Count==2 && actions.Last()=="menu "+id && overlay==null,"right click opens only the card menu");
+                        if(p.Local==null || p.Update)
+                        {
+                            var icon=new Point(r.Right-D(compact?72:31),compact?center.Y:r.Bottom-D(54));
+                            CardMouseDown(icon,MouseButtons.Left,1);
+                            CardMouseDown(icon,MouseButtons.Left,2);
+                            Expect(actions.Count==3 && actions.Last()=="download "+id && overlay==null,
+                                "download or update icon bypasses preview and never applies");
+                        }
+                        using(var options=CardMenu(p))
+                        {
+                            var labels=options.Items.OfType<ToolStripMenuItem>().Select(m=>m.Text).ToArray();
+                            Expect(labels.Any(t=>t.Contains("信息")),"card information");
+                            Expect(labels.Any(t=>t.Contains("更新"))==p.Update,"update visibility");
+                            Expect(labels.Any(t=>t.Contains("移除"))==p.Managed,"remove visibility");
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                grid.QuickAction=quick;grid.Download=download;grid.ShowMenu=show;
+                SetCompact(false);
+            }
+            Console.WriteLine("PASS delayed preview, double click, download/update icons and context actions in both layouts");
+        }
         private void CheckSizing()
         {
-            Expect(!inspecting && !showFilters && grid.Items.Count==32,"start in the flat gallery");
+            Expect(overlay==null && !showFilters && grid.Items.Count==32,"start in the flat gallery");
             Expect(grid.Items.Take(31).Select(c=>c.Menu.model).Distinct().Count()==31,"different models first");
             foreach(var width in new[]{955,1000,1240,1350})
             {
@@ -181,43 +241,35 @@ namespace Nut65Desk
                     filters.Last().Right<reset.Left && reset.Right<sort.Left && rows.Bottom<grid.Top,"filters overlap");
                 if(width==1240)
                 {
-                    foreach(var b in tabs.Concat(new[]{filterButton,sync,more}))CheckButtonPaint(b,Color.White);
-                    foreach(var b in filters.Concat(new[]{models,colors,sort,reset,emptyAction,cancel}))
+                    foreach(var b in tabs.Concat(new[]{filterButton,sync,more,cancel}))CheckButtonPaint(b,Color.White);
+                    foreach(var b in filters.Concat(new[]{models,colors,sort,reset,emptyAction}))
                         CheckButtonPaint(b,PaintKit.Page);
                     foreach(var b in new[]{tiles,rows})CheckButtonPaint(b,PaintKit.Hex(0xe9ebf2));
                 }
                 var selected=grid.Items.Single(c=>c.Id=="test-01");
                 SetCompact(true);SelectItem(selected);
-                Expect(inspecting && !showInfo && modelName.Right<star.Left && star.Right<secondary.Left &&
-                    secondary.Right<primary.Left && caption.Bottom<hero.Top,"item header");
-                if(width==1240)
-                {
-                    foreach(var b in new[]{back,star,primary,secondary,remove,info})CheckButtonPaint(b,Color.White);
-                    // The generated package is 2D only, so layout skips the hidden angle buttons.
-                    foreach(var b in angles)
-                    {
-                        b.Size=new Size(D(77),D(37));
-                        CheckButtonPaint(b,Color.White);
-                    }
-                    Console.WriteLine("PASS button repaint and corners on header, gallery and detail backgrounds");
-                }
-                showInfo=true;Arrange();
-                Expect(hero.Bottom<info.Top && info.Bottom<specs.Top && specs.Bottom<=detail.Height,"expanded info");
-                CloseDetails();
-                Expect(!inspecting && grid.Compact && grid.Current==selected,"return to same selection");
+                WaitFor(()=>overlay!=null && overlay.Image!=null);
+                var opened=overlay;
+                Expect(Controls.GetChildIndex(opened)==0 && grid.Current==selected,"preview above gallery");
+                opened.Close();
+                Expect(opened.IsDisposed && overlay==null && grid.Compact && grid.Current==selected,
+                    "return to same selection");
                 SetCompact(false);
             }
+            CheckCardGestures();
             SelectPage(2);
-            Expect(grid.Items.Count==0 && !inspecting,"empty favorites");
+            Expect(grid.Items.Count==0 && overlay==null,"empty favorites");
             SelectPage(PublicPage);
             board="test-02";finish="Yellow";Filter(true);
             Expect(grid.Items.Single().Id=="test-03" && HasFilters,"filter by model and color");
             Toggle(grid.Current);SelectPage(2);
             Expect(grid.Items.Single().Id=="test-03" && !HasFilters,"favorites reset unrelated filters");
-            SelectItem(grid.Current);Toggle(grid.Current);
-            Expect(grid.Items.Count==0 && !inspecting,"remove last favorite while inspecting");
+            SelectItem(grid.Current);
+            overlay.Close();
+            grid.ToggleFavorite(grid.Current);
+            Expect(grid.Items.Count==0 && overlay==null,"remove last favorite after closing preview");
             SelectPage(PublicPage);
-            Console.WriteLine("PASS flat gallery, filter controls, grid/list, detail, empty favorites and return");
+            Console.WriteLine("PASS gallery layout, button paint, filters, grid/list, previews and empty favorites");
         }
         private void CheckSingle(TestFeed feed)
         {
@@ -229,38 +281,42 @@ namespace Nut65Desk
             string[] order=grid.Items.Select(c=>c.Id).ToArray();
             Expect(grid.TileBounds(0).Y<0 && before.Bottom<=grid.Height,"scrolled to non-first item");
             int n=feed.Requests.Count;
-            grid.QuickAction(grid.Current);
+            var point=new Point(before.Left+before.Width/2,before.Top+before.Height/2);
+            CardMouseDown(point,MouseButtons.Left,1);
+            CardMouseDown(point,MouseButtons.Left,2);
             WaitFor(()=>!Busy);
             Expect(feed.Requests.Count==n+1 && feed.Requests.Last()=="test-21.zip","only download tapped package");
-            Expect(!inspecting && grid.Current.Local!=null && grid.Current.Id=="test-21" &&
+            Expect(overlay==null && grid.Current.Local!=null && grid.Current.Id=="test-21" &&
                 search.Text=="test" && flags[0] && active==PublicPage,"download in place");
             Expect(grid.TileBounds(index)==before && order.SequenceEqual(grid.Items.Select(c=>c.Id)),"no jump after download");
             grid.SelectCard(grid.Current);
-            CloseDetails();
-            Expect(grid.TileBounds(index)==before && !inspecting,"scroll preserved after detail");
+            WaitFor(()=>overlay!=null && overlay.Image!=null);
+            overlay.Close();
+            Expect(grid.TileBounds(index)==before && overlay==null,"scroll preserved after preview");
             Status("");ClearSearch();Filter(true);
             Console.WriteLine("PASS single download preserves search, order and scroll position");
         }
         private void CheckCachedPreviews(TestFeed feed)
         {
-            // Simulate opening local details while the disk cache is still pending.
+            // Open a local preview while the disk cache is still pending.
             SelectPage(0);
             shared=new Listing[0];
             Scan(null);
             var local=grid.Items.Single(c=>c.Id=="test-01");
             SelectItem(local);
-            WaitFor(()=>!rendering && hero.Image!=null);
+            Thumbnail(local);
+            WaitFor(()=>!rendering && overlay!=null && overlay.Image!=null);
             var localImage=Thumbnail(local);
-            var localPreview=hero.Image;
+            var localPreview=overlay.Image;
             Expect(localImage!=null && local.Remote==null,"local preview before cached catalog");
             feed.Offline=true;
             RefreshPublic();
             WaitFor(()=>publicRefresh==null);
             Expect(publicFailed && shared.Length==32 && grid.Items.Count==32,"read previous public catalog offline");
             Expect(note.Text.Length==0 && sync.Text=="重试","offline cache should not push a footer over the last row");
-            Expect(inspecting && grid.Current==local && local.Update && hero.Image==localPreview &&
-                Thumbnail(local)==localImage,"cache hit kept local card, thumbnail and open details");
-            CloseDetails();
+            Expect(overlay!=null && grid.Current==local && local.Update && overlay.Image==localPreview &&
+                Thumbnail(local)==localImage,"cache hit kept local card, thumbnail and open preview");
+            overlay.Close();
             SelectPage(PublicPage);
             var cards=new[]{"test-00","test-01","test-02"}.Select(id=>grid.Items.Single(c=>c.Id==id)).ToArray();
             Expect(cards[0].BuiltIn && cards[1].Managed && cards[2].Local==null,"cached catalog merged with local packages");
@@ -273,19 +329,19 @@ namespace Nut65Desk
             foreach(var selected in cards.Skip(1))
             {
                 SelectItem(selected);
-                WaitFor(()=>hero.Image!=null);
-                var preview=hero.Image;
+                WaitFor(()=>overlay!=null && overlay.Image!=null);
+                var preview=overlay.Image;
                 int before=feed.Requests.Count;
                 RefreshPublic();
                 WaitFor(()=>publicRefresh==null);
                 Expect(!publicFailed && feed.Requests.Count==before+1 && feed.Requests.Last()=="catalog.json",
                     "background refresh completed");
-                Expect(inspecting && grid.Current==selected && hero.Image==preview && preview.Width>0,
+                Expect(overlay!=null && grid.Current==selected && overlay.Image==preview && preview.Width>0,
                     "open preview preserved for "+selected.Id);
                 for(int i=0;i<cards.Length;i++)
                     Expect(grid.Items.Contains(cards[i]) && Thumbnail(cards[i])==images[i] && images[i].Width>0,
                         "background refresh kept card and thumbnail for "+cards[i].Id);
-                CloseDetails();
+                overlay.Close();
             }
             Reload();
             WaitFor(()=>publicRefresh==null);
@@ -308,7 +364,7 @@ namespace Nut65Desk
                 "remove withdrawn remote listings, keep local files");
             ApplyPublicCatalog(original);
             Expect(grid.Items.Count==32 && retained.Update,"restore available updates");
-            Console.WriteLine("PASS cached previews, background refresh with open details, manual reload and catalog changes");
+            Console.WriteLine("PASS cached previews, background refresh with open preview, manual reload and catalog changes");
         }
         private void CheckRefresh(TestFeed feed)
         {
@@ -344,7 +400,11 @@ namespace Nut65Desk
             DownloadMissing(MissingPublic().ToArray());
             WaitFor(()=>feed.Waiting && note.Text.Contains("2/30"));
             Expect(!downloadAll.Enabled && !sync.Enabled && !connect.Enabled,"concurrent edits blocked");
-            operation.Cancel();
+            Expect(cancel.Enabled && cancel.Bounds==sync.Bounds && transfer.Percent>0 && transfer.Percent<100,
+                "in-place cancel and partial batch progress");
+            // PerformClick ignores a hidden form. Raise the same Click event without displaying it.
+            typeof(Button).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(cancel,new object[]{EventArgs.Empty});
             WaitFor(()=>!Busy);
             Expect(MissingPublic().Count()==29 && store.InstalledHash("test-02")==items[2].sha256 &&
                 note.Text.Contains("取消"),"cancel keeps completed package");

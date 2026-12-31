@@ -25,9 +25,9 @@ namespace Nut65Desk
             catch (Exception) { return null; }
         }
 
-        internal static Listing[] Refresh(GitHubSource github, string directory, CancellationToken token)
+        internal static Listing[] Refresh(GitHubSource github, string directory, CancellationToken token, Action<int> progress=null)
         {
-            byte[] bytes = github.ReadPublicCatalog(token);
+            byte[] bytes = github.ReadPublicCatalog(token,progress);
             token.ThrowIfCancellationRequested();
             var next = Catalog.Parse(bytes);
             token.ThrowIfCancellationRequested();

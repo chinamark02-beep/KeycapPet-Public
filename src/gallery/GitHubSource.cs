@@ -216,20 +216,20 @@ namespace Nut65Desk
         }
 
         // The built-in feed always uses anonymous requests, even with a saved private session.
-        internal byte[] ReadPublicCatalog(CancellationToken ct)
+        internal byte[] ReadPublicCatalog(CancellationToken ct, Action<int> progress=null)
         {
             using (var bytes = new MemoryStream())
             {
-                Transfer(PublicRoot + "catalog.json", null, null, bytes, CatalogLimit, true, null, ct, false);
+                Transfer(PublicRoot + "catalog.json", null, null, bytes, CatalogLimit, true, progress, ct, false);
                 return bytes.ToArray();
             }
         }
 
-        internal byte[] ReadMaterialCatalog(CancellationToken ct)
+        internal byte[] ReadMaterialCatalog(CancellationToken ct, Action<int> progress=null)
         {
             using(var bytes=new MemoryStream())
             {
-                Transfer(PublicRoot+MaterialCatalog.FileName,null,null,bytes,MaterialCatalog.Limit,true,null,ct,false);
+                Transfer(PublicRoot+MaterialCatalog.FileName,null,null,bytes,MaterialCatalog.Limit,true,progress,ct,false);
                 return bytes.ToArray();
             }
         }
@@ -244,7 +244,7 @@ namespace Nut65Desk
             catch { File.Delete(dest); throw; }
         }
 
-        internal byte[] ReadCatalog(CancellationToken ct)
+        internal byte[] ReadCatalog(CancellationToken ct, Action<int> progress=null)
         {
             var s = current;
             CheckPrivate(s, ct);
@@ -263,7 +263,7 @@ namespace Nut65Desk
                 throw new InvalidDataException("请在 Release 上传不超过 12 MiB 的 catalog.json。");
             using (var bytes = new MemoryStream())
             {
-                ReadAsset(s, catalog, bytes, null, ct);
+                ReadAsset(s, catalog, bytes, progress, ct);
                 s.Assets = assets;
                 return bytes.ToArray();
             }
@@ -340,7 +340,8 @@ namespace Nut65Desk
                     total += read;
                     if (total > limit) throw new InvalidDataException("GitHub 返回的数据超过大小限制。");
                     output.Write(buffer, 0, read);
-                    int percent = (int)(100 * total / limit);
+                    long size = exact ? limit : length.GetValueOrDefault();
+                    int percent = size>0 ? (int)(100 * total / size) : -1;
                     if (progress != null && percent != last && percent < 100) progress(last = percent);
                 }
                 cancel.ThrowIfCancellationRequested();

@@ -24,7 +24,7 @@ namespace Nut65Desk
         {
             DoubleBuffered=true; TabStop=true; BackColor=PaintKit.Page;
             AccessibleName="键盘搭配列表";
-            SetStyle(ControlStyles.Selectable|ControlStyles.ResizeRedraw,true);
+            SetStyle(ControlStyles.StandardDoubleClick|ControlStyles.Selectable|ControlStyles.ResizeRedraw,true);
         }
         internal void Arrange(bool reset)
         {
@@ -49,7 +49,7 @@ namespace Nut65Desk
         private void SetOffset(int y)
         {
             y=Math.Max(0,Math.Min(overflow,y));
-            if(y!=offset){offset=y;hover=-1;Invalidate();}
+            if(y!=offset){CancelClick();offset=y;hover=-1;Invalidate();}
         }
         private Rectangle Thumb()
         {
@@ -87,6 +87,9 @@ namespace Nut65Desk
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);Focus();
+            int i=Hit(e.Location);
+            if(i<0 || e.Button!=MouseButtons.Left)CancelClick();
+            if(e.Button==MouseButtons.Right && i>=0){Context(Items[i],e.Location);return;}
             if(e.Button!=MouseButtons.Left)return;
             if(overflow>0&&e.X>=Width-D(10))
             {
@@ -95,11 +98,13 @@ namespace Nut65Desk
                 else SetOffset(offset+(e.Y<t.Y?-Height:Height));
                 return;
             }
-            int i=Hit(e.Location);
             if(i<0)return;
-            ActivateItem(i,e.Location);
+            ActivateItem(i,e.Location,e.Clicks);
         }
-        protected virtual void ActivateItem(int index,Point point) { SelectCard(Items[index]); }
+        protected virtual void ActivateItem(int index,Point point,int clicks) { SelectCard(Items[index]); }
+        protected virtual void Context(T item,Point pt) {}
+        protected virtual void CancelClick() {}
+        protected override void OnLostFocus(EventArgs e){CancelClick();base.OnLostFocus(e);}
         protected virtual void Space(T item) { SelectCard(item); }
         protected abstract void PaintTile(Graphics g, Rectangle r,T p,bool selected,bool hot);
         protected override bool IsInputKey(Keys k)
@@ -117,9 +122,15 @@ namespace Nut65Desk
         }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            base.OnKeyDown(e);
+            base.OnKeyDown(e);CancelClick();
             int i=Items.IndexOf(Current);
             if(i<0)return;
+            if(e.KeyCode==Keys.Apps || (e.Shift && e.KeyCode==Keys.F10))
+            {
+                Reveal();var rect=TileBounds(i);
+                Context(Current,new Point(rect.Left+rect.Width/2,rect.Top+rect.Height/2));
+                e.Handled=true;return;
+            }
             if(e.KeyCode==Keys.Enter){SelectCard(Current);e.Handled=true;return;}
             if(e.KeyCode==Keys.Space){Space(Current);e.Handled=true;return;}
             int page=Math.Max(1,Height/(height+gap))*cols;
@@ -165,29 +176,69 @@ namespace Nut65Desk
     {
         internal Func<Card,Bitmap> ImageFor;
         internal Func<Card,bool> Favorite;
-        internal Action<Card> ToggleFavorite,QuickAction;
+        internal Action<Card> ToggleFavorite,QuickAction,Download;
+        internal Action<Card,Point> ShowMenu;
+        private readonly Timer clickDelay=new Timer();
+        private Card pending;
+        internal CardGrid()
+        {
+            AccessibleDescription="单击预览，双击应用或下载，右键管理搭配";
+            clickDelay.Tick+=delegate {
+                var card=pending;
+                CancelClick();
+                if(card!=null && Visible && Focused && Items.Contains(card))SelectCard(card);
+            };
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing)clickDelay.Dispose();
+            base.Dispose(disposing);
+        }
+        protected override void CancelClick(){clickDelay.Stop();pending=null;}
+        protected override void Context(Card item,Point pt)
+        {
+            Current=item;Invalidate();ShowMenu(item,pt);
+        }
         private Rectangle FavoriteBounds(Rectangle r)
         {
             return new Rectangle(r.Right-D(42),r.Y+(Compact?(height-D(32))/2:D(8)),D(32),D(32));
         }
-        private Rectangle ActionBounds(Rectangle r)
+        private Rectangle ActionBounds(Rectangle r,bool cloud)
         {
-            int w=D(68),h=D(33);
-            return new Rectangle(r.Right-w-D(Compact?58:15),Compact?r.Top+(height-h)/2:r.Top+top+D(9),w,h);
+            int w=D(cloud?72:34),h=D(30);
+            return new Rectangle(r.Right-w-D(Compact?55:14),Compact?r.Top+(height-h)/2:r.Top+top+D(10),w,h);
         }
         protected override void Space(Card item){ToggleFavorite(item);}
-        protected override void ActivateItem(int i,Point point)
+        protected override void ActivateItem(int i,Point point,int clicks)
         {
-            if(FavoriteBounds(TileBounds(i)).Contains(point))ToggleFavorite(Items[i]);
-            else if(ActionBounds(TileBounds(i)).Contains(point)&&!(Items[i].Local!=null&&Items[i].Id==Applied))
+            Card p=Items[i],previous=pending;
+            CancelClick();
+            if(FavoriteBounds(TileBounds(i)).Contains(point))
             {
-                if(!Busy)QuickAction(Items[i]);
+                if(clicks==1)ToggleFavorite(p);
+                return;
             }
-            else SelectCard(Items[i]);
+            Current=p;Invalidate();
+            if((p.Local==null||p.Update) && ActionBounds(TileBounds(i),p.Local==null).Contains(point))
+            {
+                if(clicks==1&&!Busy)Download(p);
+                return;
+            }
+            if(clicks>=2)
+            {
+                if(!Busy && previous==p)QuickAction(p);
+                return;
+            }
+            // A preview must not steal the second click of a system double-click.
+            pending=p;
+            clickDelay.Interval=SystemInformation.DoubleClickTime;
+            clickDelay.Start();
         }
         protected override void PaintTile(Graphics g,Rectangle r,Card p,bool selected,bool hot)
         {
-            var area=new RectangleF(r.X+ScaleFactor,r.Y+ScaleFactor,width-2*ScaleFactor,height-2*ScaleFactor);
+            bool applied=p.Local!=null && p.Id==Applied;
+            float inset=ScaleFactor*(applied?1.6f:1f);
+            var area=new RectangleF(r.X+inset,r.Y+inset,width-2*inset,height-2*inset);
             var image=ImageFor(p);
             using(var path=PaintKit.Path(area,D(13)))
             {
@@ -201,27 +252,36 @@ namespace Nut65Desk
                 if(image!=null)PaintKit.Fit(g,image,photo);
                 else PaintKit.Icon(g,Glyph.Keyboard,photo.X+photo.Width/2-D(15),photo.Y+photo.Height/2-D(15),D(30),PaintKit.Muted);
                 g.Restore(clip);
-                using(var pen=new Pen(selected?PaintKit.Accent:hot?PaintKit.Hex(0xaaa2e6):PaintKit.Edge,ScaleFactor*(selected?2:1)))
+                var edge=applied?PaintKit.Accent:selected||hot?PaintKit.Hex(0xaaa2e6):
+                    p.Local==null?PaintKit.Hex(0xb9b5da):PaintKit.Edge;
+                using(var pen=new Pen(edge,ScaleFactor*(applied?3:selected?2:1)))
+                {
+                    if(p.Local==null)pen.DashPattern=new[]{5f,4f};
                     g.DrawPath(pen,path);
+                }
             }
             bool fav=Favorite(p);
             var heart=FavoriteBounds(r);
-            if(fav||hot)PaintKit.Box(g,Rectangle.Inflate(heart,-D(2),-D(2)),D(14),Color.FromArgb(215,Color.White),Color.Transparent);
+            if(!Compact||fav||hot)PaintKit.Box(g,Rectangle.Inflate(heart,-D(2),-D(2)),D(14),
+                Color.FromArgb(fav||hot?225:157,Color.White),Color.Transparent);
             PaintKit.Icon(g,Glyph.Heart,heart.X+D(7),heart.Y+D(7),D(18),fav?PaintKit.Pink:PaintKit.Muted,fav);
-            var action=ActionBounds(r);
-            bool applied=p.Local!=null&&p.Id==Applied;
-            var fg=applied?PaintKit.Green:Busy?PaintKit.Muted:PaintKit.Deep;
-            var bg=applied?PaintKit.Hex(0xe3f5ed):Busy?PaintKit.Soft:hot?PaintKit.Hex(0xe8e4ff):PaintKit.Hex(0xf2f0ff);
-            PaintKit.Box(g,action,D(9),bg,Color.Transparent);
-            if(applied)PaintKit.Center(g,"使用中",action,PaintKit.Small,fg);
-            else
+            var action=ActionBounds(r,p.Local==null);
+            bool hasAction=p.Local==null||p.Update;
+            if(hasAction)
             {
-                PaintKit.Icon(g,p.Local==null?Glyph.Download:Glyph.Desktop,action.Left+D(9),action.Top+D(9),D(15),fg);
-                PaintKit.Line(g,p.Local==null?"下载":"使用",new Rectangle(action.X+D(29),action.Y,D(37),action.Height),PaintKit.Small,fg);
+                var ink=Busy?PaintKit.Muted:PaintKit.Deep;
+                PaintKit.Box(g,action,action.Height/2f,hot&&!Busy?PaintKit.Hex(0xe4dfff):PaintKit.Hex(0xf0edff),Color.Transparent);
+                if(p.Local==null)
+                {
+                    PaintKit.Icon(g,Glyph.CloudDownload,action.Left+D(10),action.Top+D(5),D(20),ink);
+                    PaintKit.Center(g,"云端",new Rectangle(action.Left+D(32),action.Top,D(30),action.Height),PaintKit.Small,ink);
+                }
+                else PaintKit.Icon(g,Glyph.Refresh,action.Left+D(8),action.Top+D(6),D(18),ink);
             }
             int x=r.Left+D(Compact?154:17),y=Compact?r.Top+(height-D(53))/2:r.Top+top+D(11);
-            int right=action.Left-D(8);
-            PaintKit.Line(g,p.Menu.model,new Rectangle(x,y,right-x,D(28)),PaintKit.Model,PaintKit.Ink);
+            int right=hasAction?action.Left-D(8):Compact?heart.Left-D(8):r.Right-D(16);
+            var title=PaintKit.Measure(p.Menu.model,PaintKit.Model)>right-x?PaintKit.Strong:PaintKit.Model;
+            PaintKit.Line(g,p.Menu.model,new Rectangle(x,y,right-x,D(28)),title,PaintKit.Ink);
             PaintKit.Line(g,p.Description,new Rectangle(x,y+D(30),(Compact?right:r.Right-D(12))-x,D(23)),PaintKit.Normal,PaintKit.Dim);
         }
     }

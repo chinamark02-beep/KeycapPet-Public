@@ -8,7 +8,7 @@ namespace Nut65Desk
 {
     internal enum Glyph
     {
-        None, Grid, List, Heart, Cloud, Refresh, Download, Search,
+        None, Grid, List, Heart, Cloud, CloudDownload, Refresh, Download, Search,
         Close, Down, Sort, Expand, Palette, Paw, Sun, Layers, Desktop, Keyboard, Sliders, Trash, More, Back, Plus, Copy
     }
     internal enum Style { Outline, Action, Soft, Tab, Choice, Quiet, Segment }
@@ -101,6 +101,12 @@ namespace Nut65Desk
                     case Glyph.Cloud:
                         g.DrawBezier(p,7,19,0,19,0,10,5,10);g.DrawBezier(p,5,10,6,1,18,2,18,10);
                         g.DrawBezier(p,18,10,24,10,24,19,17,19);g.DrawLine(p,7,19,17,19);break;
+                    case Glyph.CloudDownload:
+                        g.DrawBezier(p,6,17,0,17,0,8,5,8);
+                        g.DrawBezier(p,5,8,7,0,18,1,18.5f,8);
+                        g.DrawBezier(p,18.5f,8,24,8,24,17,18,17);
+                        g.DrawLine(p,12,11,12,21);
+                        line(new float[]{8,17,12,21,16,17});break;
                     case Glyph.Download:
                         line(new float[]{3,15,3,20,21,20,21,15});
                         g.DrawLine(p,12,3,12,15);
@@ -240,7 +246,11 @@ namespace Nut65Desk
             }
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode=PixelOffsetMode.HighQuality;
-            g.DrawImage(img,dst,src,GraphicsUnit.Pixel);
+            using(var paint=new System.Drawing.Imaging.ImageAttributes())
+            {
+                paint.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(img,dst,src.X,src.Y,src.Width,src.Height,GraphicsUnit.Pixel,paint);
+            }
             g.Restore(state);
         }
     }
@@ -310,27 +320,6 @@ namespace Nut65Desk
             }
             PaintKit.Line(g,Text,new Rectangle(left,0,Width-left-right-tail,Height),font,fg);
             if(Chevron)PaintKit.Icon(g,Glyph.Down,Math.Min(left+tw+4*s,Width-right-14*s),(Height-14*s)/2,14*s,fg);
-        }
-    }
-
-    internal sealed class PreviewBox : PictureBox
-    {
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-            float s=g.DpiX/96;
-            using(var path=PaintKit.Path(new RectangleF(0,0,Width-1,Height-1),12*s))
-            {
-                var clip=g.Save();g.SetClip(path,CombineMode.Intersect);
-                PaintKit.Stage(g,ClientRectangle,Image,true);
-                var area=ClientRectangle;area.Inflate(-Width/16,-Math.Max((int)(26*s),Height/10));
-                PaintKit.Fit(g,Image,area);g.Restore(clip);
-            }
-            if(Image!=null)
-            {
-                PaintKit.Box(g,new RectangleF(Width-37*s,9*s,28*s,28*s),7*s,Color.FromArgb(223,Color.White),Color.Transparent);
-                PaintKit.Icon(g,Glyph.Expand,Width-31*s,15*s,16*s,PaintKit.Ink);
-            }
         }
     }
 }

@@ -1,8 +1,10 @@
 """Build and test KeycapPet Lite with Snow 68 on Windows."""
 import argparse
 import hashlib
+import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +15,8 @@ from zipfile import ZipFile
 from src.starter_keyboard import build_starter
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '1.17.1'
+VERSION = '1.18.0'
+HD_PREVIEW_SHA256 = 'f5baae1eaf05148bddf6d60d45a1b4ba460725a4e5fe9a9ea43abbe3454e5e89'
 PREVIEW_SHA256 = 'e5ce1be158816fb014c0c826a707442e4b46d395534e96f699d4310c78236cc3'
 # Only ship reviewed files. Exclude edits, local test data and npm dependencies.
 CREATION_FILES = (
@@ -57,6 +60,38 @@ def run(*command):
 def verify(path, expected):
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
         raise ValueError(f'SHA-256 mismatch for {path.name}. Expected {expected}')
+
+
+def install_hd_previews(payload, archive):
+    if archive is None:
+        return
+    # The index binds each HD image to its original thumbnail or keyboard package.
+    # Pin the complete ZIP to authenticate the HD images themselves.
+    data = archive.read_bytes()
+    if hashlib.sha256(data).hexdigest() != HD_PREVIEW_SHA256:
+        raise ValueError(f'SHA-256 mismatch for {archive.name}. Expected {HD_PREVIEW_SHA256}')
+    with ZipFile(io.BytesIO(data)) as package:
+        index = package.read('index.txt')
+        images = set()
+        counts = {'combinations': 0, 'keyboards': 0, 'keycaps': 0}
+        for line in index.decode('ascii').splitlines():
+            entry = re.fullmatch(r'(combinations|keyboards|keycaps)/([a-z0-9][a-z0-9_-]{0,79})\t[0-9a-f]{64}', line)
+            if not entry:
+                raise ValueError('Invalid HD preview index entry')
+            kind, ident = entry.groups()
+            extension = 'png' if kind == 'combinations' else 'jpg'
+            images.add(f'{kind}/{ident}.{extension}')
+            counts[kind] += 1
+        if (counts != {'combinations': 24, 'keyboards': 13, 'keycaps': 53}
+                or len(images) != sum(counts.values())
+                or package.namelist() != ['index.txt', *sorted(images)]):
+            raise ValueError('HD preview archive does not match the release inventory')
+        target = payload / 'assets/hd'
+        for kind in counts:
+            (target / kind).mkdir(parents=True)
+        for name in sorted(images):
+            (target / name).write_bytes(package.read(name))
+        (target / 'index.txt').write_bytes(index)
 
 
 def prepare_renderer(work, payload, local):
@@ -166,6 +201,8 @@ def main():
                         help='Use a local copy of the official resvg 0.51.0 Windows x64 executable')
     parser.add_argument('--showcase', type=Path, metavar='JSON',
                         help='Embed the verified offline model previews for this release')
+    parser.add_argument('--hd-previews', type=Path, metavar='ZIP',
+                        help='Embed the verified HD gallery previews for this release')
     parser.add_argument('--payload-only', action='store_true',
                         help='Build the runnable application folder and skip the installer')
     args = parser.parse_args()
@@ -182,6 +219,7 @@ def main():
         work = Path(tmp)
         payload = work / 'payload'
         payload.mkdir()
+        install_hd_previews(payload, args.hd_previews)
         renderer = prepare_renderer(work, payload, args.resvg)
         compile_app(work, payload)
         build_keyboard(work, payload, renderer)

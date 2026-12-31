@@ -25,7 +25,7 @@ namespace Nut65Desk
         {
             waiting.Clear();
             foreach (var image in thumbs.Values) if (image!=null) image.Dispose();
-            thumbs.Clear();ShowHero(null);
+            thumbs.Clear();
         }
         // Keep completed images across local rescans and remote catalog updates.
         private void ReuseThumbnails()
@@ -62,23 +62,8 @@ namespace Nut65Desk
                 {
                     var p=waiting.Dequeue();
                     if (thumbs.ContainsKey(p)|| !grid.Items.Contains(p)) continue;
-                    var preview=p.Remote;
-                    bool installedPreview=p.Managed && !p.Update && preview!=null;
                     Bitmap image=null;
-                    try
-                    {
-                        image=await Task.Run(()=>{
-                            if (p.Local==null || installedPreview) return preview.Preview();
-                            if (p.BuiltIn)
-                            {
-                                var path=Path.Combine(Path.GetDirectoryName(builtin),"previews",p.Id+".png");
-                                if (File.Exists(path))
-                                    try { using(var img=Image.FromFile(path)) return new Bitmap(img); }
-                                    catch(Exception) { } // The main program can still render from the package.
-                            }
-                            return Artwork.Render(p.Local,p.DefaultView,460);
-                        });
-                    }
+                    try { image=await Task.Run(()=>previews.CardImage(p,p.DefaultView,920)); }
                     catch (Exception) { }
                     if (IsDisposed || !all.Contains(p)) { if (image!=null) image.Dispose(); continue; }
                     if (thumbs.Count>=80)
@@ -94,56 +79,10 @@ namespace Nut65Desk
             }
             finally { rendering=false; }
         }
-        private void ShowHero(Bitmap image)
-        {
-            revision++;
-            var previous=hero.Image;
-            hero.Image=image;
-            if (previous!=null) previous.Dispose();
-        }
-        private readonly SemaphoreSlim previewLock=new SemaphoreSlim(1,1);
-        private async void LoadHero(Card card,string angle)
-        {
-            ShowHero(null);
-            int id=revision;
-            await previewLock.WaitAsync();
-            try
-            {
-                if (id!=revision || IsDisposed) return;
-                var image=await Task.Run(()=>card.Local==null?card.Remote.Preview():Artwork.Render(card.Local,angle,1080));
-                if (id!=revision || IsDisposed) image.Dispose();
-                else ShowHero(image);
-            }
-            catch (Exception) { if (!IsDisposed && id==revision && !Busy) Status("预览失败，请检查图集和安装目录。"); }
-            finally {previewLock.Release();}
-        }
-        private void Zoom()
-        {
-            if (hero.Image==null || grid.Current==null) return;
-            var desktop=Screen.FromControl(this).WorkingArea;
-            using (var copy=new Bitmap(hero.Image))
-            using (var modal=new Form{Text=grid.Current.Menu.model+" · "+grid.Current.Description+"   "+Angle(view),
-                StartPosition=FormStartPosition.CenterParent, BackColor=PaintKit.Page,ShowInTaskbar=false,KeyPreview=true,
-                ClientSize=new Size(desktop.Width-D(60),desktop.Height-D(90))})
-            {
-                var picture=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,Image=copy,Cursor=Cursors.Hand};
-                modal.Controls.Add(picture);
-                modal.KeyDown+=delegate(object sender,KeyEventArgs e){ if(e.KeyCode==Keys.Escape) modal.Close(); };
-                picture.Click+=delegate {modal.Close();};
-                modal.ShowDialog(this);
-            }
-        }
         private void UpdateActions()
         {
-            var p=grid.Current;
-            bool local=p!=null && p.Local!=null;
-            primary.Visible=star.Visible=p!=null; hero.Visible=p!=null;
-            secondary.Visible=p!=null && p.Update;
-            remove.Visible=p!=null && p.Managed;
-            remove.Enabled=!Busy && p!=null && p.Id!=grid.Applied;
-            remove.Text="移除";
-            Hint(remove, p!=null && p.Id==grid.Applied?"请先切换到其他键盘":"移除已安装的素材");
-            primary.Enabled=secondary.Enabled=import.Enabled=connect.Enabled=!Busy;
+            import.Enabled=connect.Enabled=!Busy;
+            RefreshProgress();
             sync.Enabled=!Busy && publicRefresh==null;
             sync.Text=publicRefresh!=null?"刷新中":publicFailed&&ShowPublic?"重试":"刷新";
             Hint(sync,publicFailed&&ShowPublic&&shared.Length>0?"正在使用上次的公共目录，点击重试":"刷新"+SourceName);
@@ -155,9 +94,6 @@ namespace Nut65Desk
             connect.Text=github.HasSavedCredential?"管理私库连接…":"连接私库…";
             downloadAll.Visible=ShowPublic;
             UpdatePublicActions();
-            ((GalleryButton)primary).Mark=local?Glyph.Desktop:Glyph.Download;
-            primary.Text=p==null?"":local?"应用到桌面":"下载并安装   "+p.Size;
-            if(p!=null && p.Update)secondary.Text="下载更新  "+p.Size;
         }
         private IEnumerable<Card> MissingPublic()
         {
@@ -191,10 +127,14 @@ namespace Nut65Desk
             if(!Busy&&text.Length>0)noticeTimer.Start();
             if(resize)Arrange();
         }
-        private void Report(string text,CancellationToken ct)
+        private void Report(string text,CancellationToken ct,int percent=-1)
         {
             if (!IsDisposed) BeginInvoke((Action)delegate {
-                if (Busy && operation.Token==ct && !ct.IsCancellationRequested) Status(text);
+                if(Busy && operation.Token==ct && !ct.IsCancellationRequested)
+                {
+                    operationPercent=percent;
+                    Status(text);RefreshProgress();
+                }
             });
         }
         private static string Friendly(Exception error)
@@ -216,6 +156,7 @@ namespace Nut65Desk
         {
             if (Busy) return;
             StopPublicRefresh();
+            operationPercent=-1;
             operation=new CancellationTokenSource();
             var ct=operation.Token;
             cancel.Enabled=true; UpdateActions();Arrange();Status(text);
@@ -247,6 +188,8 @@ namespace Nut65Desk
             if (Busy || usingPrivate || publicRefresh!=null) return;
             var request=new CancellationTokenSource();
             publicRefresh=request;
+            publicPercent=-1;
+            var progress=CatalogProgress(request,false);
             publicFailed=false;
             UpdateActions(); Status("");
             try
@@ -257,7 +200,7 @@ namespace Nut65Desk
                     if (publicRefresh!=request || IsDisposed || usingPrivate) return;
                     if (saved!=null && saved.Length>0) ApplyPublicCatalog(saved);
                 }
-                Listing[] next=await Task.Run(()=>PublicCatalogCache.Refresh(github,data,request.Token));
+                Listing[] next=await Task.Run(()=>PublicCatalogCache.Refresh(github,data,request.Token,progress));
                 if (publicRefresh!=request || IsDisposed || usingPrivate) return;
                 ApplyPublicCatalog(next);
                 if(next.Length==0)Status("公共素材目录为空，请稍后刷新。");
@@ -283,7 +226,7 @@ namespace Nut65Desk
         {
             if (page>=PublicPage && Busy) return;
             if (page==PrivatePage && !github.Connected) {Connection();return;}
-            ClearSearch();active=page;inspecting=false;showFilters=false;
+            ClearSearch();active=page;showFilters=false;
             if (page>=PublicPage && usingPrivate!=(page==PrivatePage))
             {
                 StopPublicRefresh();
@@ -304,7 +247,7 @@ namespace Nut65Desk
                     StopPublicRefresh();
                     personal=new Listing[0];
                     usingPrivate=result==DialogResult.OK;
-                    inspecting=false;ResetFilters(); active=usingPrivate?PrivatePage:PublicPage; Scan(null);
+                    ResetFilters(); active=usingPrivate?PrivatePage:PublicPage; Scan(null);
                     if (usingPrivate || shared.Length==0) Reload();
                     else Status("已清除私库凭据，已切回公共素材。");
                 }
@@ -326,7 +269,7 @@ namespace Nut65Desk
                 return;
             }
             Work("正在读取私库目录…",ct=>{
-                byte[] json=github.ReadCatalog(ct);
+                byte[] json=github.ReadCatalog(ct,n=>Report("正在读取私库目录…",ct,n));
                 Listing[] next;
                 try {next=Catalog.Parse(json);}
                 catch(Exception) { throw new InvalidDataException("素材目录或缩略图无效，请检查 catalog.json。"); }
@@ -372,17 +315,17 @@ namespace Nut65Desk
             Work("正在读取"+SourceName+"…",ct=>InstallDownload(p,fromPrivate,"",ct),
                 "已安装。");
         }
-        private string InstallDownload(Card p,bool fromPrivate,string position,CancellationToken ct)
+        private string InstallDownload(Card p,bool fromPrivate,string position,CancellationToken ct,int index=0,int count=1)
         {
             ct.ThrowIfCancellationRequested();
             if(p.Update) EnsureIdle(p);
             string path=Path.Combine(data,Guid.NewGuid().ToString("N")+".zip");
             try
             {
-                Action<int> progress=n=>Report(position+"下载 "+n+"%  ·  "+p.Remote.name,ct);
+                Action<int> progress=n=>Report(position+"下载 "+n+"%  ·  "+p.Remote.name,ct,(index*100+Math.Min(99,n))/count);
                 if (fromPrivate) github.Download(p.Remote.id,p.Remote.size,path,progress,ct);
                 else github.DownloadPublic(p.Remote.id,p.Remote.size,path,progress,ct);
-                Report(position+"正在校验 SHA-256 和各视角图集…",ct);
+                Report(position+"正在校验 SHA-256 和各视角图集…",ct,(index*100+99)/count);
                 return store.Install(path,p.Id,p.Remote.sha256,p.Update,dir=>{
                     ct.ThrowIfCancellationRequested();
                     Artwork.Validate(dir);ct.ThrowIfCancellationRequested();
@@ -420,8 +363,8 @@ namespace Nut65Desk
                 string position=(i+1)+"/"+items.Length+"  ";
                 try
                 {
-                    Report(position+"正在连接…  "+p.Remote.name,ct);
-                    InstallDownload(p,false,position,ct);
+                    Report(position+"正在连接…  "+p.Remote.name,ct,i*100/items.Length);
+                    InstallDownload(p,false,position,ct,i,items.Length);
                     installed++;
                 }
                 catch (Exception e)
@@ -434,7 +377,7 @@ namespace Nut65Desk
             string done="已安装 "+installed+" 套";
             if (ct.IsCancellationRequested) return "已取消，"+done+"。点「下载全部」继续。";
             if (failed>0) return done+"，失败 "+failed+" 套。点「下载全部」重试。"+reason;
-            return done+"公共素材，选中后可应用到桌面。";
+            return done+"公共素材，双击即可应用到桌面。";
         }
         private void Uninstall()
         {
@@ -443,7 +386,7 @@ namespace Nut65Desk
             if(MessageBox.Show(this,"仅移除本机的 "+p.Menu.model+" · "+p.Description+"，保留线上附件。继续吗？",
                 "移除素材",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
             Work("正在检查本地文件…",ct=>{EnsureIdle(p);ct.ThrowIfCancellationRequested();store.Remove(p.Id);return null;},id=>{
-                inspecting=false;Scan(null,true);Status("已从本机移除。");
+                Scan(null,true);Status("已从本机移除。");
             });
         }
     }

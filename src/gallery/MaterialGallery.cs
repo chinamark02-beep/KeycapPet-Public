@@ -13,10 +13,40 @@ namespace Nut65Desk
     internal sealed class MaterialGrid : TileGrid<MaterialPreview>
     {
         private readonly Dictionary<MaterialPreview,Bitmap> images=new Dictionary<MaterialPreview,Bitmap>();
-        protected override int CaptionHeight { get {return D(66);} }
+        internal bool Idle {get{return loading.Count==0;}}
+        internal PreviewLibrary Library;
+        private readonly HashSet<MaterialPreview> loading=new HashSet<MaterialPreview>();
+        private readonly SemaphoreSlim limit=new SemaphoreSlim(2);
+        private async void Fetch(MaterialPreview p)
+        {
+            if(!loading.Add(p))return;
+            await limit.WaitAsync();
+            try
+            {
+                if(IsDisposed||!Items.Contains(p))return;
+                Bitmap bitmap;
+                try {bitmap=await Task.Run(()=>Library.MaterialImage(p,920));}
+                catch(Exception)
+                {
+                    if(!IsDisposed && Items.Contains(p))images[p]=null;
+                    return;
+                }
+                if(IsDisposed||!Items.Contains(p)){bitmap.Dispose();return;}
+                if(images.Count>=48)
+                {
+                    var old=images.Keys.First();
+                    if(images[old]!=null)images[old].Dispose();
+                    images.Remove(old);
+                }
+                images.Add(p,bitmap);
+                Invalidate(TileBounds(Items.IndexOf(p)));
+            }
+            finally {loading.Remove(p);limit.Release();}
+        }
+        protected override int CaptionHeight { get {return D(49);} }
         internal void ClearImages()
         {
-            foreach(var bmp in images.Values)bmp.Dispose();
+            foreach(var bmp in images.Values)if(bmp!=null)bmp.Dispose();
             images.Clear();
         }
         protected override void Dispose(bool disposing)
@@ -27,11 +57,7 @@ namespace Nut65Desk
         protected override void PaintTile(Graphics g,Rectangle r,MaterialPreview p,bool selected,bool hot)
         {
             Bitmap image;
-            if(!images.TryGetValue(p,out image))
-            {
-                if(images.Count>=32)ClearImages();
-                image=images[p]=p.Open();
-            }
+            if(!images.TryGetValue(p,out image))Fetch(p);
             var area=new RectangleF(r.X+ScaleFactor,r.Y+ScaleFactor,width-2*ScaleFactor,height-2*ScaleFactor);
             using(var path=PaintKit.Path(area,D(13)))
             {
@@ -40,15 +66,20 @@ namespace Nut65Desk
                 g.SetClip(path,CombineMode.Intersect);
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
                 var stage=new Rectangle(r.Left,r.Top,width,top);
-                using(var b=new SolidBrush(image.GetPixel(0,0)))g.FillRectangle(b,stage);
-                float fit=Math.Min((float)width/image.Width,(float)top/image.Height);
-                int w=(int)(fit*image.Width),h=(int)(fit*image.Height);
-                using(var edges=new System.Drawing.Imaging.ImageAttributes())
+                if(image!=null)
                 {
-                    edges.SetWrapMode(WrapMode.TileFlipXY);
-                    g.DrawImage(image,new Rectangle(stage.X+(width-w)/2,stage.Y+(top-h)/2,w,h),
-                        0,0,image.Width,image.Height,GraphicsUnit.Pixel,edges);
+                    using(var b=new SolidBrush(image.GetPixel(image.Height/48,image.Height/48)))g.FillRectangle(b,stage);
+                    float fit=Math.Min((float)width/image.Width,(float)top/image.Height);
+                    int w=(int)(fit*image.Width),h=(int)(fit*image.Height);
+                    using(var edges=new System.Drawing.Imaging.ImageAttributes())
+                    {
+                        edges.SetWrapMode(WrapMode.TileFlipXY);
+                        g.PixelOffsetMode=PixelOffsetMode.Half;
+                        g.DrawImage(image,new Rectangle(stage.X+(width-w)/2,stage.Y+(top-h)/2,w,h),
+                            0,0,image.Width,image.Height,GraphicsUnit.Pixel,edges);
+                    }
                 }
+                else g.FillRectangle(Brushes.WhiteSmoke,stage);
                 if(hot||selected)
                 {
                     PaintKit.Box(g,new Rectangle(r.Right-D(40),r.Top+D(9),D(30),D(30)),D(8),Color.FromArgb(224,Color.White),Color.Transparent);
@@ -60,8 +91,7 @@ namespace Nut65Desk
             }
             int x=r.Left+D(16),y=r.Top+top;
             var font=PaintKit.Measure(p.name,PaintKit.Model)>width-D(32)?PaintKit.Strong:PaintKit.Model;
-            PaintKit.Line(g,p.name,new Rectangle(x,y+D(7),width-D(32),D(27)),font,PaintKit.Ink);
-            PaintKit.Line(g,p.Subtitle,new Rectangle(x,y+D(34),width-D(32),D(21)),PaintKit.Small,PaintKit.Dim);
+            PaintKit.Line(g,p.name,new Rectangle(x,y,width-D(32),CaptionHeight),font,PaintKit.Ink);
         }
     }
 
@@ -95,7 +125,7 @@ namespace Nut65Desk
             assetSearch.AccessibleName="搜索键盘套件或键帽";
             assetQuery=new SearchBox(assetSearch,scale){Hint=assetSearch.AccessibleName};
             assetSearch.TextChanged+=delegate{FilterMaterials(true);};
-            assets.ScaleFactor=scale;
+            assets.ScaleFactor=scale;assets.Library=previews;
             assets.SelectCard=Enlarge;
             libraryNotice.ForeColor=PaintKit.Dim;
             Add(this,pairPage,materialsPage,createButton,refreshMaterials,assetQuery,assets,libraryNotice);
@@ -145,13 +175,14 @@ namespace Nut65Desk
         private int ArrangePages(int pad,int head,int right,int y,int btn,bool small)
         {
             int x=pad+D(small?48:53),w=D(small?60:68);
-            pairPage.Visible=materialsPage.Visible=!inspecting;
+            pairPage.Visible=materialsPage.Visible=true;
             pairPage.SetBounds(x,y+D(3),w,btn-D(6));
             materialsPage.SetBounds(pairPage.Right+D(2),pairPage.Top,w,pairPage.Height);
-            createButton.SetBounds(right-btn,inspecting?D(28):y,btn,btn);
+            createButton.SetBounds(right-btn,y,btn,btn);
             createButton.BringToFront();
             foreach(var b in categories)b.Visible=onMaterials;
-            assetQuery.Visible=assets.Visible=refreshMaterials.Visible=onMaterials;
+            assetQuery.Visible=assets.Visible=onMaterials;
+            refreshMaterials.Visible=onMaterials&&!Busy;
             libraryNotice.Visible=onMaterials&&libraryNotice.Text.Length>0;
             return materialsPage.Right+D(small?16:25);
         }
@@ -164,6 +195,7 @@ namespace Nut65Desk
                 b.SetBounds(x,0,D(i==0?64:i==1?111:87),head-D(1));x=b.Right+D(small?2:9);
             }
             refreshMaterials.SetBounds(createButton.Left-D(93),y,D(83),btn);
+            if(Busy)cancel.Bounds=refreshMaterials.Bounds;
             int size=Math.Max(D(60),Math.Min(D(335),refreshMaterials.Left-x-D(29)));
             assetQuery.SetBounds(refreshMaterials.Left-D(12)-size,y,size,btn);
             int top=head+D(ClientSize.Height<D(680)?16:23);
@@ -179,6 +211,8 @@ namespace Nut65Desk
         {
             if(materialLoad!=null)return;
             var request=materialLoad=new CancellationTokenSource();
+            materialPercent=-1;
+            var progress=CatalogProgress(request,true);
             string shipped=InstalledShowcase,cache=MaterialCache;
             refreshMaterials.Enabled=false;
             refreshMaterials.Text=online?"刷新中":"刷新";
@@ -199,7 +233,7 @@ namespace Nut65Desk
                             if(fallback!=null)return fallback;
                         }
                     }
-                    var bytes=github.ReadMaterialCatalog(request.Token);
+                    var bytes=github.ReadMaterialCatalog(request.Token,progress);
                     var result=MaterialCatalog.Parse(bytes);
                     request.Token.ThrowIfCancellationRequested();
                     var temp=cache+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -240,19 +274,7 @@ namespace Nut65Desk
         private void Enlarge(MaterialPreview item)
         {
             assets.Current=item;
-            using(var image=item.Open())
-            using(var modal=new Form{Text=item.name+"   ·   "+item.Subtitle,StartPosition=FormStartPosition.CenterParent,
-                ShowInTaskbar=false,KeyPreview=true,MinimizeBox=false,BackColor=image.GetPixel(0,0)})
-            {
-                var screen=Screen.FromControl(this).WorkingArea;
-                int width=Math.Min(D(1000),Math.Min(screen.Width-D(80),(screen.Height-D(100))*image.Width/image.Height));
-                modal.ClientSize=new Size(width,width*image.Height/image.Width);
-                var photo=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,Image=image,Cursor=Cursors.Hand};
-                photo.Click+=delegate{modal.Close();};
-                modal.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Escape)modal.Close();};
-                modal.Controls.Add(photo);
-                modal.ShowDialog(this);
-            }
+            OpenPreview(null,0,i=>LoadPreview(()=>previews.MaterialImage(item,1680)));
         }
     }
 }

@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("KeycapPet 素材库")]
-[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyVersion("1.17.1.0")]
 
 namespace Nut65Desk
 {

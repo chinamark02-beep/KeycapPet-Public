@@ -62,19 +62,26 @@ namespace Nut65Desk
                 int vk = Marshal.ReadInt32(data, 0);
                 int scan = Marshal.ReadInt32(data, 4);
                 int flags = Marshal.ReadInt32(data, 8);
-                // Legacy Pause can arrive without a break event. Display it as a tap.
-                if (vk == 0x13 && (flags & 0x80) == 0)
-                {
-                    PostMessage(target, PhysicalKeyMessage, new IntPtr(ScanCodes.PausePosition), new IntPtr(1));
-                    PostMessage(target, PhysicalKeyMessage, new IntPtr(ScanCodes.PausePosition), IntPtr.Zero);
-                }
-                else if (vk != 0x13 && vk != 0xE7 && scan > 0 && scan < 128)
-                {
-                    int position = scan | ((flags & 1) != 0 ? 0x100 : 0); // LLKHF_EXTENDED
-                    PostMessage(target, PhysicalKeyMessage, new IntPtr(position), new IntPtr((flags & 0x80) == 0 ? 1 : 0));
-                }
+                ForwardKey(target, vk, scan, flags);
             }
             return CallNextHookEx(handle, nCode, wParam, data);
+        }
+
+        internal static void ForwardKey(IntPtr target, int vk, int scan, int flags)
+        {
+            // Some remappers send only VK_F13 through VK_F16. Keep physical scan codes authoritative.
+            if (scan == 0 && vk >= 0x7C && vk <= 0x7F) scan = 0x64 + (vk - 0x7C);
+            // Legacy Pause can arrive without a break event. Display it as a tap.
+            if (vk == 0x13 && (flags & 0x80) == 0)
+            {
+                PostMessage(target, PhysicalKeyMessage, new IntPtr(ScanCodes.PausePosition), new IntPtr(1));
+                PostMessage(target, PhysicalKeyMessage, new IntPtr(ScanCodes.PausePosition), IntPtr.Zero);
+            }
+            else if (vk != 0x13 && vk != 0xE7 && scan > 0 && scan < 128)
+            {
+                int position = scan | ((flags & 1) != 0 ? 0x100 : 0); // LLKHF_EXTENDED
+                PostMessage(target, PhysicalKeyMessage, new IntPtr(position), new IntPtr((flags & 0x80) == 0 ? 1 : 0));
+            }
         }
 
         public void Dispose()

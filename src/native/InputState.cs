@@ -28,7 +28,7 @@ namespace Nut65Desk
             Add(names, 0x2C, "KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock");
             Add(names, 0x3B, "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 NumLock ScrollLock Numpad7 Numpad8 Numpad9 NumpadSubtract Numpad4 Numpad5 Numpad6 NumpadAdd Numpad1 Numpad2 Numpad3 Numpad0 NumpadDecimal");
             Add(names, 0x56, "IntlBackslash F11 F12");
-            names[0x64] = "F13";
+            Add(names, 0x64, "F13 F14 F15 F16");
             return names;
         }
 

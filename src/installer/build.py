@@ -17,7 +17,7 @@ from msilib import schema, sequence
 
 HERE = Path(__file__).resolve().parent
 FAMILY = uuid.UUID('0d1893be-dcd6-49f7-aed5-c697d018cd43')
-DEFAULT_VERSION = '1.17.0'
+DEFAULT_VERSION = '1.17.1'
 
 
 def guid(namespace, name):

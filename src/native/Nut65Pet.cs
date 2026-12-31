@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("键盘桌宠")]
 [assembly: AssemblyDescription("透明桌面键盘与独立键帽行程动画")]
-[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyVersion("1.17.1.0")]
 
 namespace Nut65Desk
 {
@@ -1063,7 +1063,9 @@ namespace Nut65Desk
                 ScanCodes.Resolve(0x48, false) != "Numpad8" || ScanCodes.Resolve(0x48, true) != "ArrowUp" ||
                 ScanCodes.Resolve(0x36, false) != "ShiftRight" || ScanCodes.Resolve(0x1D, true) != "ControlRight" ||
                 ScanCodes.Resolve(0x44, false) != "F10" || ScanCodes.Resolve(0x2C, false) != "KeyZ" ||
-                ScanCodes.ResolvePosition(0x64) != "F13" || ScanCodes.ResolvePosition(ScanCodes.PausePosition) != "Pause" ||
+                ScanCodes.ResolvePosition(0x64) != "F13" || ScanCodes.ResolvePosition(0x65) != "F14" ||
+                ScanCodes.ResolvePosition(0x66) != "F15" || ScanCodes.ResolvePosition(0x67) != "F16" ||
+                ScanCodes.ResolvePosition(0x165) != null || ScanCodes.ResolvePosition(ScanCodes.PausePosition) != "Pause" ||
                 ScanCodes.ResolvePosition(0x45) != "NumLock" || ScanCodes.ResolvePosition(0x145) != "NumLock" ||
                 ScanCodes.ResolvePosition(0x135) != "NumpadDivide" || ScanCodes.ResolvePosition(0x137) != "PrintScreen" ||
                 ScanCodes.ResolvePosition(0x4E) != "NumpadAdd" || ScanCodes.ResolvePosition(0x53) != "NumpadDecimal")
